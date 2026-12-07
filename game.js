@@ -1,0 +1,622 @@
+// Labirinto do Ik: telas, controles (inclinação / dedo / teclado), física da bolinha, desenho e sons.
+(function () {
+  "use strict";
+  const { DIFFS, PHASES, getLevel, wallsNear } = window.Levels;
+  const DIFF_COLORS = ["#7ad37a", "#ffc94a", "#ff8a3d", "#ff4f6a"];
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- física (unidades = casas do labirinto, tempo em segundos) ----------
+  const ACC = 46;          // aceleração com o tabuleiro em pé (já reduzida para ficar jogável)
+  const FRICTION = 0.75;   // atrito de rolamento
+  const MAXV = 9;          // velocidade máxima
+  const BOUNCE = 0.32;     // quanto a bolinha quica na parede
+  const MAX_TILT = 35 * Math.PI / 180;
+  const MARGIN = 0.42;     // moldura de madeira em volta do labirinto
+
+  // ---------- dados salvos ----------
+  const KEY = "labirinto-ik-v1";
+  const isTouch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+  const save = (() => {
+    let s = null;
+    try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* sem armazenamento */ }
+    s = s || {};
+    s.unlocked = s.unlocked || [1, 1, 1, 1];
+    s.best = s.best || {};
+    s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1" }, s.settings || {});
+    return s;
+  })();
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* ignora */ } }
+
+  // ---------- telas ----------
+  const screens = ["menu", "phases", "game"];
+  function show(id) { screens.forEach((s) => { $(s).hidden = s !== id; }); }
+  function overlay(id, on) { $(id).hidden = !on; }
+  let toastTimer = 0;
+  function toast(msg) {
+    const t = $("toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+  }
+  const fmt = (t) => {
+    const m = Math.floor(t / 60), s = t - m * 60;
+    return m + ":" + (s < 10 ? "0" : "") + s.toFixed(1);
+  };
+
+  function renderMenu() {
+    const box = $("diffs"); box.innerHTML = "";
+    DIFFS.forEach((D, di) => {
+      const done = Array.from({ length: PHASES }, (_, pi) => save.best[di + "-" + pi]).filter(Boolean).length;
+      const b = document.createElement("button");
+      b.className = "diff";
+      b.innerHTML = `<span class="dot" style="background:${DIFF_COLORS[di]}"></span>
+        <span class="txt"><b>${D.name}</b><small>${D.desc}</small></span>
+        <span class="prog">${done}/${PHASES}</span>`;
+      b.onclick = () => { audio.unlock(); openPhases(di); };
+      box.appendChild(b);
+    });
+  }
+
+  let curDi = 0, curPi = 0;
+  function openPhases(di) {
+    curDi = di;
+    $("phTitle").textContent = DIFFS[di].name;
+    $("phDesc").textContent = DIFFS[di].desc;
+    const g = $("phGrid"); g.innerHTML = "";
+    for (let pi = 0; pi < PHASES; pi++) {
+      const best = save.best[di + "-" + pi], locked = pi >= save.unlocked[di];
+      const b = document.createElement("button");
+      b.className = "ph" + (best ? " done" : "") + (locked ? " locked" : "");
+      b.innerHTML = `<b>${locked ? "🔒" : pi + 1}</b><small>${best ? fmt(best.t) : locked ? "" : "nova"}</small>`;
+      b.onclick = () => {
+        if (locked) { toast("Termine a fase " + pi + " para liberar esta"); return; }
+        startPhase(di, pi);
+      };
+      g.appendChild(b);
+    }
+    show("phases");
+  }
+
+  // ---------- ajustes ----------
+  function syncSettingsUI() {
+    document.querySelectorAll(".seg").forEach((seg) => {
+      const k = seg.dataset.key;
+      seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === save.settings[k]));
+    });
+  }
+  document.querySelectorAll(".seg").forEach((seg) => {
+    seg.addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      save.settings[seg.dataset.key] = b.dataset.v; persist(); syncSettingsUI();
+      if (seg.dataset.key === "control" && b.dataset.v === "tilt") enableGyro(true);
+      updateHint();
+    });
+  });
+
+  // ---------- sons (sintetizados, sem arquivos) ----------
+  const audio = (() => {
+    let ctx = null, rollGain = null, rollFilter = null;
+    const on = () => save.settings.sound === "1";
+    function unlock() {
+      if (ctx) { if (ctx.state === "suspended") ctx.resume(); return; }
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      ctx = new AC();
+      // ruído contínuo filtrado = barulho da bolinha rolando na madeira
+      const len = ctx.sampleRate * 2, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) { last = last * 0.97 + (Math.random() * 2 - 1) * 0.03; d[i] = last * 8; }
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      rollFilter = ctx.createBiquadFilter(); rollFilter.type = "bandpass"; rollFilter.frequency.value = 300; rollFilter.Q.value = 0.8;
+      rollGain = ctx.createGain(); rollGain.gain.value = 0;
+      src.connect(rollFilter).connect(rollGain).connect(ctx.destination); src.start();
+    }
+    function roll(speed) {
+      if (!ctx || !rollGain) return;
+      const g = on() ? Math.min(speed / 7, 1) * 0.22 : 0;
+      rollGain.gain.setTargetAtTime(g, ctx.currentTime, 0.05);
+      rollFilter.frequency.setTargetAtTime(220 + speed * 70, ctx.currentTime, 0.05);
+    }
+    function tone(freq, dur, type, vol, slideTo, delay) {
+      if (!ctx || !on()) return;
+      const t = ctx.currentTime + (delay || 0);
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type || "sine"; o.frequency.setValueAtTime(freq, t);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + dur + 0.02);
+    }
+    return {
+      unlock, roll,
+      hit(v) { tone(1300 + Math.random() * 300, 0.05, "triangle", Math.min(0.05 + v * 0.05, 0.35)); },
+      fall() { tone(420, 0.35, "sine", 0.35, 70); tone(90, 0.25, "triangle", 0.4, 50, 0.3); },
+      ping() { tone(1046, 0.18, "sine", 0.18); tone(1568, 0.22, "sine", 0.12, null, 0.07); },
+      win() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.3, "triangle", 0.22, null, i * 0.1)); },
+    };
+  })();
+  // vibração: Android usa a API normal. iPhone não tem API; tentamos o truque do interruptor nativo
+  // (<input type=checkbox switch>), que dá um "toque" leve em algumas versões do iOS. Nas mais novas pode não fazer nada.
+  const iosTap = (() => {
+    if (navigator.vibrate || !/iP(hone|ad|od)/.test(navigator.userAgent)) return null;
+    const lab = document.createElement("label"), inp = document.createElement("input");
+    inp.type = "checkbox"; inp.setAttribute("switch", ""); lab.appendChild(inp);
+    lab.style.cssText = "position:fixed;left:-99px;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
+    document.body.appendChild(lab);
+    let lastTap = 0;
+    return () => { const t = performance.now(); if (t - lastTap < 60) return; lastTap = t; try { lab.click(); } catch (e) { /* ignora */ } };
+  })();
+  const vibrate = (p) => {
+    if (save.settings.vibe !== "1") return;
+    if (navigator.vibrate) { try { navigator.vibrate(p); } catch (e) { /* ignora */ } return; }
+    if (iosTap) { const n = Array.isArray(p) ? Math.ceil(p.length / 2) : 1; for (let i = 0; i < n; i++) setTimeout(iosTap, i * 90); }
+  };
+
+  // ---------- controles ----------
+  const input = { tx: 0, ty: 0 };           // inclinação atual (radianos), +x = direita desce, +y = baixo desce
+  const gyro = { listening: false, active: false, raw: null, base: null, wantCalib: true, lastEvent: 0 };
+  function screenAngle() {
+    if (screen.orientation && typeof screen.orientation.angle === "number") return screen.orientation.angle;
+    return typeof window.orientation === "number" ? window.orientation : 0;
+  }
+  function onOrient(e) {
+    if (e.beta == null || e.gamma == null) return;
+    const a = ((screenAngle() % 360) + 360) % 360;
+    let x = e.gamma, y = e.beta; // retrato
+    if (a === 90) { x = e.beta; y = -e.gamma; }
+    else if (a === 270) { x = -e.beta; y = e.gamma; }
+    else if (a === 180) { x = -e.gamma; y = -e.beta; }
+    gyro.raw = { x, y }; gyro.lastEvent = performance.now();
+    if (!gyro.active) { gyro.active = true; updateHint(); }
+    if (gyro.wantCalib) { gyro.base = { x, y }; gyro.wantCalib = false; }
+  }
+  function enableGyro(fromTap) {
+    if (gyro.listening) return;
+    const start = () => {
+      gyro.listening = true;
+      window.addEventListener("deviceorientation", onOrient);
+      setTimeout(() => { if (!gyro.active && save.settings.control === "tilt" && !$("game").hidden) updateHint(); }, 1500);
+    };
+    const DOE = window.DeviceOrientationEvent;
+    if (DOE && typeof DOE.requestPermission === "function") {
+      if (!fromTap) return;
+      // iPhone: precisa pedir permissão dentro de um toque
+      DOE.requestPermission().then((r) => {
+        if (r === "granted") start();
+        else { toast("Sem permissão para o sensor. Usando o dedo."); save.settings.control = "drag"; persist(); syncSettingsUI(); updateHint(); }
+      }).catch(() => { toast("Não deu para ativar o sensor. Usando o dedo."); save.settings.control = "drag"; persist(); syncSettingsUI(); updateHint(); });
+    } else if (DOE) start();
+  }
+  function calibrate() { gyro.wantCalib = true; if (gyro.raw) { gyro.base = { x: gyro.raw.x, y: gyro.raw.y }; gyro.wantCalib = false; } }
+  const useGyro = () => save.settings.control === "tilt" && gyro.active;
+
+  // dedo / mouse: o tabuleiro inclina para o lado em que se arrasta (como um joystick)
+  const drag = { id: null, x0: 0, y0: 0, x: 0, y: 0 };
+  const stage = $("stage");
+  $("game").addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    audio.unlock();
+    drag.id = e.pointerId; drag.x0 = drag.x = e.clientX; drag.y0 = drag.y = e.clientY;
+  });
+  addEventListener("pointermove", (e) => { if (e.pointerId === drag.id) { drag.x = e.clientX; drag.y = e.clientY; } });
+  const endDrag = (e) => { if (e.pointerId === drag.id) drag.id = null; };
+  addEventListener("pointerup", endDrag); addEventListener("pointercancel", endDrag);
+
+  const keys = {};
+  addEventListener("keydown", (e) => {
+    keys[e.key.toLowerCase()] = true;
+    if (e.key === "Escape" && state.mode === "play") pause();
+    if (e.key.startsWith("Arrow")) e.preventDefault();
+  });
+  addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
+
+  // controle (Xbox, PlayStation etc.): analógico esquerdo ou direcional inclina; Start pausa; A/X aperta o botão principal
+  const padPrev = {};
+  function padPressed(gp, i) {
+    const now = !!(gp.buttons[i] && gp.buttons[i].pressed), k = gp.index + ":" + i, was = padPrev[k];
+    padPrev[k] = now; return now && !was;
+  }
+  function readPad() {
+    if (!navigator.getGamepads) return null;
+    let out = null;
+    for (const gp of navigator.getGamepads()) {
+      if (!gp) continue;
+      let x = gp.axes[0] || 0, y = gp.axes[1] || 0;
+      const dz = 0.15, m = Math.hypot(x, y);
+      if (m < dz) { x = 0; y = 0; } else { const f = Math.min(1, (m - dz) / (1 - dz)) / m; x *= f; y *= f; }
+      const b = (i) => (gp.buttons[i] && gp.buttons[i].pressed ? 1 : 0);
+      const dx = b(15) - b(14), dy = b(13) - b(12);
+      if (dx || dy) { x = dx; y = dy; }
+      if (padPressed(gp, 9)) { if (state.mode === "play") pause(); else if (state.mode === "paused") resume(); }
+      if (padPressed(gp, 0)) {
+        const ov = ["ovWin", "ovPause", "ovSettings", "ovHelp"].find((id) => !$(id).hidden);
+        if (ov) { const p = $(ov).querySelector(".btn.primary"); if (p) p.click(); }
+      }
+      if (x || y) { out = [x, y]; if (!padSeen) { padSeen = true; updateHint(); } }
+    }
+    return out;
+  }
+  let padSeen = false;
+  addEventListener("gamepadconnected", () => { padSeen = true; toast("Controle conectado: use o analógico esquerdo"); updateHint(); });
+
+  function readInput(dt) {
+    const sens = parseFloat(save.settings.sens) || 1;
+    let tx = 0, ty = 0, any = false;
+    const kx = (keys.arrowright || keys.d ? 1 : 0) - (keys.arrowleft || keys.a ? 1 : 0);
+    const ky = (keys.arrowdown || keys.s ? 1 : 0) - (keys.arrowup || keys.w ? 1 : 0);
+    const pad = readPad();
+    if (window.__labAuto) { [tx, ty] = window.__labAuto(); any = true; } // piloto automático dos testes
+    else if (pad) { tx = pad[0] * 0.4; ty = pad[1] * 0.4; any = true; }
+    else if (kx || ky) { tx = kx * 0.28; ty = ky * 0.28; any = true; }
+    else if (drag.id !== null) {
+      const ref = Math.min(innerWidth, innerHeight) * 0.22;
+      tx = Math.max(-1, Math.min(1, (drag.x - drag.x0) / ref)) * 0.4;
+      ty = Math.max(-1, Math.min(1, (drag.y - drag.y0) / ref)) * 0.4;
+      any = true;
+    } else if (useGyro() && gyro.raw && gyro.base) {
+      tx = (gyro.raw.x - gyro.base.x) * Math.PI / 180;
+      ty = (gyro.raw.y - gyro.base.y) * Math.PI / 180;
+      // zona morta pequena: segurar "quase reto" deixa a bolinha parada
+      const dz = 1.2 * Math.PI / 180;
+      tx = Math.sign(tx) * Math.max(0, Math.abs(tx) - dz);
+      ty = Math.sign(ty) * Math.max(0, Math.abs(ty) - dz);
+      any = true;
+    }
+    tx = Math.max(-MAX_TILT, Math.min(MAX_TILT, tx * sens));
+    ty = Math.max(-MAX_TILT, Math.min(MAX_TILT, ty * sens));
+    // suaviza (teclado e dedo); o sensor já é suave
+    const k = any && useGyro() && drag.id === null && !(kx || ky) ? 1 : 1 - Math.exp(-dt * 12);
+    input.tx += (tx - input.tx) * k; input.ty += (ty - input.ty) * k;
+  }
+
+  function updateHint() {
+    let h;
+    if (padSeen) h = "Controle: analógico ou direcional inclina · Start pausa";
+    else if (!isTouch) h = "Arraste com o mouse · setas / W A S D · ou use um controle";
+    else if (save.settings.control === "tilt") {
+      h = gyro.active ? "Incline o celular · bolinha correndo sozinha? Toque em Nivelar"
+        : gyro.listening ? "Esperando o sensor… se não funcionar, arraste o dedo" : "Toque na tela para ativar a inclinação, ou arraste o dedo";
+    } else h = "Arraste o dedo para o lado em que a bolinha deve rolar";
+    $("hint").textContent = h;
+  }
+
+  // ---------- estado do jogo ----------
+  const state = {
+    mode: "idle", L: null, ball: { x: 0, y: 0, vx: 0, vy: 0 }, time: 0, started: false, falls: 0,
+    cp: 0, anim: null, freeze: 0, hitCool: 0,
+  };
+  let wakeLock = null;
+  function keepAwake(on) {
+    try {
+      if (on && "wakeLock" in navigator && !wakeLock) navigator.wakeLock.request("screen").then((w) => { wakeLock = w; w.addEventListener("release", () => { wakeLock = null; }); }).catch(() => {});
+      if (!on && wakeLock) { wakeLock.release(); wakeLock = null; }
+    } catch (e) { /* ignora */ }
+  }
+
+  function startPhase(di, pi) {
+    audio.unlock();
+    if (save.settings.control === "tilt") enableGyro(true);
+    curDi = di; curPi = pi;
+    state.L = getLevel(di, pi);
+    $("gName").textContent = DIFFS[di].name + " · Fase " + (pi + 1);
+    $("gName").style.color = DIFF_COLORS[di];
+    show("game");
+    layout();
+    resetPhase();
+    updateHint();
+    keepAwake(true);
+  }
+  function resetPhase() {
+    const L = state.L;
+    Object.assign(state.ball, { x: L.start.x, y: L.start.y, vx: 0, vy: 0 });
+    state.time = 0; state.started = false; state.falls = 0; state.cp = 0; state.anim = null; state.freeze = 0.3;
+    state.mode = "play";
+    calibrate();
+    updateHud();
+    overlay("ovWin", false); overlay("ovPause", false);
+  }
+  function updateHud() { $("gFalls").textContent = "● " + state.falls; $("gTime").textContent = fmt(state.time); }
+  function pause() {
+    if (state.mode !== "play") return;
+    state.mode = "paused"; audio.roll(0); overlay("ovPause", true);
+  }
+  function resume() { overlay("ovPause", false); if (state.mode === "paused") { state.mode = "play"; state.freeze = 0.25; calibrate(); } }
+  function exitToPhases() { state.mode = "idle"; audio.roll(0); keepAwake(false); overlay("ovPause", false); overlay("ovWin", false); openPhases(curDi); }
+
+  // ---------- física ----------
+  function step(dt) {
+    const L = state.L, b = state.ball, r = L.ballR;
+    if (state.freeze > 0) { state.freeze -= dt; b.vx = b.vy = 0; return; }
+    const ax = ACC * Math.sin(input.tx), ay = ACC * Math.sin(input.ty);
+    const n = Math.min(24, Math.max(2, Math.ceil(Math.hypot(b.vx, b.vy) * dt / 0.03)));
+    const h = dt / n;
+    let impact = 0;
+    for (let s = 0; s < n; s++) {
+      b.vx += ax * h; b.vy += ay * h;
+      // borda dos buracos puxa a bolinha
+      for (const o of L.holes) {
+        const dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy), reach = o.R + r * 0.5;
+        if (d < reach && d > 1e-4) { const f = L.lip * (1 - d / reach) * 2; b.vx += dx / d * f * h; b.vy += dy / d * f * h; }
+      }
+      const fr = Math.exp(-FRICTION * h); b.vx *= fr; b.vy *= fr;
+      const sp = Math.hypot(b.vx, b.vy); if (sp > MAXV) { b.vx *= MAXV / sp; b.vy *= MAXV / sp; }
+      b.x += b.vx * h; b.y += b.vy * h;
+
+      // paredes
+      for (const i of wallsNear(L, b.x, b.y)) {
+        const w = L.rects[i];
+        const cx = Math.max(w.x0, Math.min(b.x, w.x1)), cy = Math.max(w.y0, Math.min(b.y, w.y1));
+        let dx = b.x - cx, dy = b.y - cy, d = Math.hypot(dx, dy);
+        if (d >= r) continue;
+        if (d < 1e-6) { // centro dentro da parede: sai pelo lado mais perto
+          const opts = [[b.x - w.x0, -1, 0], [w.x1 - b.x, 1, 0], [b.y - w.y0, 0, -1], [w.y1 - b.y, 0, 1]].sort((p, q) => p[0] - q[0]);
+          dx = opts[0][1]; dy = opts[0][2]; d = 0;
+          b.x += dx * (opts[0][0] + r); b.y += dy * (opts[0][0] + r);
+        } else {
+          dx /= d; dy /= d; b.x += dx * (r - d); b.y += dy * (r - d);
+        }
+        const vn = b.vx * dx + b.vy * dy;
+        if (vn < 0) {
+          b.vx -= (1 + BOUNCE) * vn * dx; b.vy -= (1 + BOUNCE) * vn * dy;
+          b.vx *= 0.995; b.vy *= 0.995;
+          impact = Math.max(impact, -vn);
+        }
+      }
+      b.x = Math.max(r, Math.min(L.cols - r, b.x)); b.y = Math.max(r, Math.min(L.rows - r, b.y));
+
+      // chegada
+      if (Math.hypot(b.x - L.goal.x, b.y - L.goal.y) < L.goal.R * 0.8) { win(); return; }
+      // buracos
+      for (const o of L.holes) if (Math.hypot(b.x - o.x, b.y - o.y) < o.R * L.fall) { fall(o); return; }
+      // números (pontos de retorno)
+      for (const c of L.checkpoints) if (c.n > state.cp && Math.hypot(b.x - c.x, b.y - c.y) < 0.35) { state.cp = c.n; audio.ping(); }
+    }
+    if (!state.started && Math.hypot(b.x - L.start.x, b.y - L.start.y) > 0.05) state.started = true;
+    state.hitCool -= dt;
+    if (impact > 1.2 && state.hitCool <= 0) { audio.hit(impact); state.hitCool = 0.06; if (impact > 3) vibrate(Math.min(25, 6 + impact * 3)); }
+    audio.roll(Math.hypot(b.vx, b.vy));
+  }
+
+  function fall(o) {
+    state.falls++; updateHud();
+    state.mode = "falling"; audio.roll(0); audio.fall(); vibrate([30, 40, 60]);
+    state.anim = { t: 0, dur: 0.5, x0: state.ball.x, y0: state.ball.y, x1: o.x, y1: o.y };
+  }
+  function respawn() {
+    const L = state.L;
+    let p = L.start;
+    if (L.restartAtCheckpoint && state.cp > 0) p = L.checkpoints[state.cp - 1];
+    Object.assign(state.ball, { x: p.x, y: p.y, vx: 0, vy: 0 });
+    state.mode = "play"; state.freeze = 0.6; state.anim = null;
+  }
+  function win() {
+    state.mode = "winning"; audio.roll(0); audio.win(); vibrate([20, 30, 20, 30, 60]);
+    state.anim = { t: 0, dur: 0.55, x0: state.ball.x, y0: state.ball.y, x1: state.L.goal.x, y1: state.L.goal.y };
+  }
+  function showWin() {
+    state.mode = "won"; keepAwake(false);
+    const k = curDi + "-" + curPi, prev = save.best[k];
+    const t = Math.round(state.time * 10) / 10;
+    let rec = "";
+    if (!prev) { save.best[k] = { t, falls: state.falls }; }
+    else {
+      if (t < prev.t) { rec = "Novo recorde de tempo! (antes " + fmt(prev.t) + ")"; prev.t = t; }
+      else rec = "Recorde: " + fmt(prev.t);
+      if (state.falls < prev.falls) prev.falls = state.falls;
+    }
+    save.unlocked[curDi] = Math.min(PHASES, Math.max(save.unlocked[curDi], curPi + 2));
+    persist();
+    $("wTime").textContent = fmt(t); $("wFalls").textContent = state.falls;
+    $("wRec").textContent = rec; $("wRec").hidden = !rec;
+    const last = curPi === PHASES - 1;
+    $("wNext").textContent = last ? (curDi < DIFFS.length - 1 ? "Ir para o " + DIFFS[curDi + 1].name : "Voltar ao início") : "Próxima fase";
+    overlay("ovWin", true);
+  }
+
+  // ---------- desenho ----------
+  const canvas = $("board"), ctx = canvas.getContext("2d");
+  let scale = 40, dpr = 1, boardImg = null;
+  function layout() {
+    const L = state.L; if (!L) return;
+    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const w = stage.clientWidth, h = stage.clientHeight;
+    const W = L.cols + MARGIN * 2, H = L.rows + MARGIN * 2;
+    scale = Math.max(8, Math.min(w / W, h / H));
+    canvas.style.width = W * scale + "px"; canvas.style.height = H * scale + "px";
+    canvas.width = Math.round(W * scale * dpr); canvas.height = Math.round(H * scale * dpr);
+    boardImg = drawBoard(L);
+  }
+  addEventListener("resize", () => { if (!$("game").hidden) layout(); });
+  // muda a orientação: o sensor muda de eixo, então nivela de novo
+  addEventListener("orientationchange", () => setTimeout(() => { calibrate(); if (!$("game").hidden) layout(); }, 300));
+
+  function unitTransform(c) { const k = scale * dpr; c.setTransform(k, 0, 0, k, MARGIN * k, MARGIN * k); }
+
+  function drawBoard(L) {
+    const off = document.createElement("canvas"); off.width = canvas.width; off.height = canvas.height;
+    const c = off.getContext("2d"), k = scale * dpr;
+    // madeira com veios
+    const g = c.createLinearGradient(0, 0, off.width, off.height);
+    g.addColorStop(0, "#d9a466"); g.addColorStop(0.5, "#c98f51"); g.addColorStop(1, "#b97c41");
+    c.fillStyle = g; c.fillRect(0, 0, off.width, off.height);
+    let seed = (L.di * 31 + L.pi * 7 + 1) * 9973;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    c.lineCap = "round";
+    for (let i = 0; i < 70; i++) {
+      const y0 = rnd() * off.height, amp = (2 + rnd() * 8) * dpr, fq = 0.002 + rnd() * 0.006, ph = rnd() * 6;
+      c.strokeStyle = rnd() < 0.5 ? `rgba(110, 60, 20, ${0.05 + rnd() * 0.1})` : `rgba(255, 220, 170, ${0.04 + rnd() * 0.07})`;
+      c.lineWidth = (0.5 + rnd() * 2) * dpr;
+      c.beginPath();
+      for (let x = 0; x <= off.width; x += 6 * dpr) {
+        const y = y0 + Math.sin(x * fq / dpr + ph) * amp + Math.sin(x * fq * 3.1 / dpr) * amp * 0.3;
+        x ? c.lineTo(x, y) : c.moveTo(x, y);
+      }
+      c.stroke();
+    }
+    // moldura
+    c.lineWidth = MARGIN * k;
+    c.strokeStyle = "rgba(80, 40, 12, .38)";
+    c.strokeRect(MARGIN * k / 2, MARGIN * k / 2, off.width - MARGIN * k, off.height - MARGIN * k);
+    c.strokeStyle = "rgba(255, 225, 180, .25)"; c.lineWidth = 1.5 * dpr;
+    c.strokeRect(dpr, dpr, off.width - 2 * dpr, off.height - 2 * dpr);
+
+    unitTransform(c);
+    // fundo do labirinto levemente mais escuro
+    c.fillStyle = "rgba(90, 45, 10, .10)"; c.fillRect(0, 0, L.cols, L.rows);
+
+    // linha-guia (como a linha preta do tabuleiro de verdade)
+    if (L.guide) {
+      c.strokeStyle = "rgba(45, 22, 6, .55)"; c.lineWidth = 0.05; c.lineJoin = "round"; c.lineCap = "round";
+      c.beginPath(); L.guide.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke();
+    }
+    // começo
+    c.strokeStyle = "rgba(255, 255, 255, .35)"; c.lineWidth = 0.03; c.setLineDash([0.06, 0.05]);
+    c.beginPath(); c.arc(L.start.x, L.start.y, 0.24, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+
+    // buracos
+    const hole = (x, y, R) => {
+      const hg = c.createRadialGradient(x - R * 0.15, y - R * 0.2, R * 0.1, x, y, R);
+      hg.addColorStop(0, "#000"); hg.addColorStop(0.7, "#120803"); hg.addColorStop(1, "#3a1e0a");
+      c.fillStyle = hg; c.beginPath(); c.arc(x, y, R, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = "rgba(255, 220, 170, .35)"; c.lineWidth = 0.025;
+      c.beginPath(); c.arc(x, y, R, Math.PI * 0.1, Math.PI * 0.9); c.stroke();
+      c.strokeStyle = "rgba(40, 18, 4, .7)";
+      c.beginPath(); c.arc(x, y, R, Math.PI * 1.1, Math.PI * 1.9); c.stroke();
+    };
+    L.holes.forEach((o) => hole(o.x, o.y, o.R));
+    hole(L.goal.x, L.goal.y, L.goal.R);
+
+    // paredes: sombra e depois a madeira clara
+    c.save();
+    c.shadowColor = "rgba(40, 18, 4, .55)"; c.shadowBlur = 0.12 * k; c.shadowOffsetX = 0.05 * k; c.shadowOffsetY = 0.08 * k;
+    c.fillStyle = "#e7bd84";
+    L.rects.forEach((w) => c.fillRect(w.x0, w.y0, w.x1 - w.x0, w.y1 - w.y0));
+    c.restore();
+    c.fillStyle = "#e7bd84";
+    L.rects.forEach((w) => c.fillRect(w.x0, w.y0, w.x1 - w.x0, w.y1 - w.y0));
+    c.fillStyle = "rgba(255, 245, 220, .45)";
+    L.rects.forEach((w) => c.fillRect(w.x0, w.y0, w.x1 - w.x0, Math.min(0.035, w.y1 - w.y0)));
+    c.fillStyle = "rgba(120, 70, 25, .35)";
+    L.rects.forEach((w) => c.fillRect(w.x0, w.y1 - 0.03, w.x1 - w.x0, 0.03));
+    return off;
+  }
+
+  // texto em pixels de verdade (fonte menor que 1px não funciona em todos os navegadores)
+  function text(str, x, y, size, color) {
+    const k = scale * dpr;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = color; ctx.font = `bold ${Math.round(size * k)}px -apple-system, sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(str, (x + MARGIN) * k, (y + MARGIN) * k);
+    ctx.restore();
+  }
+
+  function drawFrame(now) {
+    const L = state.L; if (!L || !boardImg) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(boardImg, 0, 0);
+    unitTransform(ctx);
+
+    // chegada brilhando
+    const pulse = 0.5 + 0.5 * Math.sin(now / 300);
+    ctx.strokeStyle = `rgba(255, 205, 70, ${0.6 + pulse * 0.4})`; ctx.lineWidth = 0.05 + pulse * 0.03;
+    ctx.beginPath(); ctx.arc(L.goal.x, L.goal.y, L.goal.R + 0.04, 0, Math.PI * 2); ctx.stroke();
+    text("★", L.goal.x, L.goal.y + 0.01, 0.3, "#ffd24a");
+
+    // números
+    for (const cp of L.checkpoints) {
+      const got = cp.n <= state.cp;
+      ctx.fillStyle = got ? "rgba(90, 180, 90, .95)" : "rgba(255, 248, 235, .9)";
+      ctx.beginPath(); ctx.arc(cp.x, cp.y, 0.13, 0, Math.PI * 2); ctx.fill();
+      text(String(cp.n), cp.x, cp.y + 0.01, 0.17, got ? "#fff" : "#4a2a10");
+    }
+
+    // bolinha
+    let { x, y } = state.ball, r = L.ballR, fade = 1;
+    if (state.anim) {
+      const a = state.anim, t = Math.min(1, a.t / a.dur), e = t * t * (3 - 2 * t);
+      x = a.x0 + (a.x1 - a.x0) * Math.min(1, e * 1.6); y = a.y0 + (a.y1 - a.y0) * Math.min(1, e * 1.6);
+      r *= 1 - 0.6 * e; fade = 1 - 0.85 * e;
+    }
+    if (state.freeze > 0 && state.mode === "play" && Math.floor(now / 90) % 2) fade *= 0.55;
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = "rgba(30, 12, 2, .35)";
+    ctx.beginPath(); ctx.ellipse(x + r * 0.3, y + r * 0.4, r * 1.05, r * 0.9, 0, 0, Math.PI * 2); ctx.fill();
+    const bg = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.05, x, y, r);
+    bg.addColorStop(0, "#ffffff"); bg.addColorStop(0.25, "#e4e8ee"); bg.addColorStop(0.7, "#8d949e"); bg.addColorStop(1, "#40454d");
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    // reflexo da madeira embaixo
+    ctx.fillStyle = "rgba(220, 160, 90, .28)";
+    ctx.beginPath(); ctx.arc(x + r * 0.2, y + r * 0.45, r * 0.45, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // inclinação visível do tabuleiro (só no dedo/teclado; com o sensor o próprio celular já inclina)
+    const vis = useGyro() && drag.id === null ? 0 : 1;
+    const deg = 180 / Math.PI * 0.22 * vis;
+    canvas.style.transform = `rotateX(${(-input.ty * deg).toFixed(2)}deg) rotateY(${(input.tx * deg).toFixed(2)}deg)`;
+  }
+
+  // ---------- laço principal ----------
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (state.L && !$("game").hidden) {
+      readInput(dt);
+      if (state.mode === "play") {
+        step(dt);
+        if (state.started && state.mode === "play") state.time += dt;
+        updateHud();
+      } else if (state.mode === "falling" || state.mode === "winning") {
+        state.anim.t += dt;
+        if (state.anim.t >= state.anim.dur) state.mode === "falling" ? respawn() : showWin();
+      }
+      drawFrame(now);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); else if (state.mode === "play") keepAwake(true); });
+
+  // ---------- botões ----------
+  $("phBack").onclick = () => { renderMenu(); show("menu"); };
+  $("gBack").onclick = pause;
+  $("gCalib").onclick = () => { if (save.settings.control === "tilt") enableGyro(true); calibrate(); toast("Nivelado: esse jeito de segurar agora é o \"reto\""); };
+  $("gRestart").onclick = () => { if (state.mode === "play" || state.mode === "paused") resetPhase(); };
+  $("pResume").onclick = resume;
+  $("pRestart").onclick = resetPhase;
+  $("pExit").onclick = exitToPhases;
+  $("pSettings").onclick = () => { syncSettingsUI(); overlay("ovSettings", true); };
+  $("wAgain").onclick = () => { keepAwake(true); resetPhase(); };
+  $("wList").onclick = exitToPhases;
+  $("wNext").onclick = () => {
+    overlay("ovWin", false);
+    if (curPi < PHASES - 1) startPhase(curDi, curPi + 1);
+    else if (curDi < DIFFS.length - 1) { state.mode = "idle"; openPhases(curDi + 1); }
+    else { state.mode = "idle"; renderMenu(); show("menu"); toast("Você terminou todos os níveis!"); }
+  };
+  $("btnSettings").onclick = () => { syncSettingsUI(); overlay("ovSettings", true); };
+  $("sClose").onclick = () => overlay("ovSettings", false);
+  $("btnHelp").onclick = () => overlay("ovHelp", true);
+  $("hClose").onclick = () => overlay("ovHelp", false);
+  // iPhone: o primeiro toque na tela do jogo também pode liberar o sensor
+  $("game").addEventListener("click", () => { if (save.settings.control === "tilt" && !gyro.listening) enableGyro(true); });
+
+  renderMenu();
+  syncSettingsUI();
+  let firstRun = false;
+  try { firstRun = !localStorage.getItem(KEY); } catch (e) { /* ignora */ }
+  if (firstRun) setTimeout(() => overlay("ovHelp", true), 300);
+  persist();
+
+  // para testes automáticos
+  window.__lab = {
+    state, startPhase, input, save,
+    sim(sec) { // testes: roda a física sem esperar o relógio
+      for (let t = 0; t < sec; t += 1 / 120) {
+        readInput(1 / 120);
+        if (state.mode === "play") { step(1 / 120); if (state.started && state.mode === "play") state.time += 1 / 120; }
+        else if (state.mode === "falling" || state.mode === "winning") { state.anim.t += 1 / 120; if (state.anim.t >= state.anim.dur) state.mode === "falling" ? respawn() : showWin(); }
+        else break;
+      }
+      return { mode: state.mode, time: state.time, falls: state.falls };
+    },
+  };
+})();
