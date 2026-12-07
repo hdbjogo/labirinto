@@ -99,19 +99,20 @@
   // ---------- sons (sintetizados, sem arquivos) ----------
   const audio = (() => {
     let ctx = null, rollGain = null, rollFilter = null;
-    // som gravado de bola rolando em madeira: dois loops (devagar e rápido) que se misturam pela velocidade
-    let rec = null; // { slow: {src, gain}, fast: {src, gain} } quando carregado
-    function loadRolling() {
-      const files = ["sons/rolar-lento.wav", "sons/rolar-rapido.wav"];
-      Promise.all(files.map((f) => fetch(f).then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => ctx.decodeAudioData(b, ok, no)))))
-        .then(([slow, fast]) => {
-          const mk = (buf) => {
+    // sons gravados (bola de metal em madeira, CC0): 3 loops de rolamento por faixa de velocidade e 3 batidas por força
+    let rec = null; // { loops: [lento, médio, rápido] como {src, gain}, hits: [fraca, média, forte] }
+    const ROLL_SPEEDS = [0.8, 2.6, 5]; // velocidade (casas/s) em que cada loop toca sozinho
+    function loadSamples() {
+      const names = ["rolar-lento", "rolar-medio", "rolar-rapido", "batida-fraca", "batida-media", "batida-forte"];
+      Promise.all(names.map((n) => fetch("sons/" + n + ".wav").then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => ctx.decodeAudioData(b, ok, no)))))
+        .then((bufs) => {
+          const loops = bufs.slice(0, 3).map((buf) => {
             const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
             const gain = ctx.createGain(); gain.gain.value = 0;
-            src.connect(gain).connect(ctx.destination); src.start(0, Math.random() * buf.duration);
+            src.connect(gain).connect(ctx.destination); src.start();
             return { src, gain };
-          };
-          rec = { slow: mk(slow), fast: mk(fast) };
+          });
+          rec = { loops, hits: bufs.slice(3) };
           if (rollGain) rollGain.gain.value = 0; // o gravado substitui o sintetizado
         })
         .catch(() => { /* sem os arquivos: fica o som sintetizado */ });
@@ -129,17 +130,24 @@
       rollFilter = ctx.createBiquadFilter(); rollFilter.type = "bandpass"; rollFilter.frequency.value = 160; rollFilter.Q.value = 1.1;
       rollGain = ctx.createGain(); rollGain.gain.value = 0;
       src.connect(rollFilter).connect(rollGain).connect(ctx.destination); src.start();
-      loadRolling();
+      loadSamples();
     }
     function roll(speed) {
       if (!ctx || !rollGain) return;
       if (rec) {
-        const t = ctx.currentTime, vol = on() && speed > 0.08 ? Math.min(speed / 5, 1) * 0.9 : 0;
-        const mix = Math.max(0, Math.min(1, (speed - 1) / 3)); // 0 = só o lento, 1 = só o rápido
-        rec.slow.gain.gain.setTargetAtTime(vol * Math.cos(mix * Math.PI / 2), t, 0.05);
-        rec.fast.gain.gain.setTargetAtTime(vol * Math.sin(mix * Math.PI / 2), t, 0.05);
-        const rate = 0.85 + Math.min(speed, 6) * 0.06;
-        rec.slow.src.playbackRate.setTargetAtTime(rate, t, 0.1); rec.fast.src.playbackRate.setTargetAtTime(rate, t, 0.1);
+        // escolhe os dois loops vizinhos da velocidade atual e mistura (volume natural da gravação)
+        const t = ctx.currentTime, S = ROLL_SPEEDS;
+        const fadeIn = on() ? Math.min(1, Math.max(0, (speed - 0.08) / 0.5)) : 0;
+        let w = [0, 0, 0];
+        if (speed <= S[0]) w[0] = 1;
+        else if (speed >= S[2]) w[2] = 1;
+        else { const j = speed < S[1] ? 0 : 1, f = (speed - S[j]) / (S[j + 1] - S[j]); w[j] = Math.cos(f * Math.PI / 2); w[j + 1] = Math.sin(f * Math.PI / 2); }
+        const boost = speed > S[2] ? Math.min(1.4, speed / S[2]) : 1; // além do rápido: só mais alto
+        rec.loops.forEach((l, i) => {
+          l.gain.gain.setTargetAtTime(w[i] * fadeIn * boost * 1.5, t, 0.06);
+          // dentro de cada faixa, o tom acompanha a velocidade de leve
+          l.src.playbackRate.setTargetAtTime(Math.max(0.85, Math.min(1.2, 0.9 + (speed / S[i] - 1) * 0.15)), t, 0.1);
+        });
         return;
       }
       // bola pesada: ronco grave que sobe um pouco com a velocidade
@@ -161,6 +169,13 @@
       unlock, roll,
       // "toc" grave de metal na madeira: corpo grave + estalo curto, mais forte quanto mais rápida a batida
       hit(v) {
+        if (rec && ctx && on()) {
+          // batida gravada pela força: fraca, média ou forte
+          const i = v < 2 ? 0 : v < 3.5 ? 1 : 2, src = ctx.createBufferSource(), g = ctx.createGain();
+          src.buffer = rec.hits[i]; g.gain.value = Math.min(1.6, 0.6 + v * 0.22);
+          src.connect(g).connect(ctx.destination); src.start();
+          return;
+        }
         const vol = Math.min(0.08 + v * 0.07, 0.55);
         tone(170 + Math.random() * 40, 0.11, "sine", vol, 85);
         tone(700 + Math.random() * 150, 0.025, "triangle", vol * 0.35);
