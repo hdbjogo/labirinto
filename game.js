@@ -99,6 +99,23 @@
   // ---------- sons (sintetizados, sem arquivos) ----------
   const audio = (() => {
     let ctx = null, rollGain = null, rollFilter = null;
+    // som gravado de bola rolando em madeira: dois loops (devagar e rápido) que se misturam pela velocidade
+    let rec = null; // { slow: {src, gain}, fast: {src, gain} } quando carregado
+    function loadRolling() {
+      const files = ["sons/rolar-lento.wav", "sons/rolar-rapido.wav"];
+      Promise.all(files.map((f) => fetch(f).then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => ctx.decodeAudioData(b, ok, no)))))
+        .then(([slow, fast]) => {
+          const mk = (buf) => {
+            const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+            const gain = ctx.createGain(); gain.gain.value = 0;
+            src.connect(gain).connect(ctx.destination); src.start(0, Math.random() * buf.duration);
+            return { src, gain };
+          };
+          rec = { slow: mk(slow), fast: mk(fast) };
+          if (rollGain) rollGain.gain.value = 0; // o gravado substitui o sintetizado
+        })
+        .catch(() => { /* sem os arquivos: fica o som sintetizado */ });
+    }
     const on = () => save.settings.sound === "1";
     function unlock() {
       if (ctx) { if (ctx.state === "suspended") ctx.resume(); return; }
@@ -112,9 +129,19 @@
       rollFilter = ctx.createBiquadFilter(); rollFilter.type = "bandpass"; rollFilter.frequency.value = 160; rollFilter.Q.value = 1.1;
       rollGain = ctx.createGain(); rollGain.gain.value = 0;
       src.connect(rollFilter).connect(rollGain).connect(ctx.destination); src.start();
+      loadRolling();
     }
     function roll(speed) {
       if (!ctx || !rollGain) return;
+      if (rec) {
+        const t = ctx.currentTime, vol = on() && speed > 0.08 ? Math.min(speed / 5, 1) * 0.9 : 0;
+        const mix = Math.max(0, Math.min(1, (speed - 1) / 3)); // 0 = só o lento, 1 = só o rápido
+        rec.slow.gain.gain.setTargetAtTime(vol * Math.cos(mix * Math.PI / 2), t, 0.05);
+        rec.fast.gain.gain.setTargetAtTime(vol * Math.sin(mix * Math.PI / 2), t, 0.05);
+        const rate = 0.85 + Math.min(speed, 6) * 0.06;
+        rec.slow.src.playbackRate.setTargetAtTime(rate, t, 0.1); rec.fast.src.playbackRate.setTargetAtTime(rate, t, 0.1);
+        return;
+      }
       // bola pesada: ronco grave que sobe um pouco com a velocidade
       const g = on() ? Math.min(speed / 6, 1) * 0.3 : 0;
       rollGain.gain.setTargetAtTime(g, ctx.currentTime, 0.05);
