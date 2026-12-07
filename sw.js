@@ -1,6 +1,6 @@
 // Offline: guarda os arquivos do jogo. Com internet busca sempre a versão nova (validando no servidor);
 // sem internet usa a cópia guardada. Mude CACHE ao publicar mudanças.
-const CACHE = "labirinto-v10";
+const CACHE = "labirinto-v11";
 const FILES = ["./", "index.html", "levels.js", "game.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "sons/rolar-lento.wav", "sons/rolar-medio.wav", "sons/rolar-rapido.wav", "sons/batida-fraca.wav", "sons/batida-media.wav", "sons/batida-forte.wav"];
 
 self.addEventListener("install", (e) => {
