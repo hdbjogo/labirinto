@@ -89,14 +89,15 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .bar { display: flex; gap: 8px; justify-content: center; }
 .bar .btn { flex: 1; max-width: 170px; min-height: 44px; padding: 0 10px; font-size: 15px; }
 /* modo só tabuleiro: esconde tudo menos o tabuleiro e o botão de sair */
-#gUnfocus { display: none; }
+#gUnfocus, #gFocusCalib { display: none; }
 #game.focus { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); gap: 0; }
 #game.focus .hud, #game.focus .bar, #game.focus #hint { display: none; }
-#game.focus #gUnfocus {
+#game.focus #gUnfocus, #game.focus #gFocusCalib {
   display: grid; place-items: center; position: fixed; z-index: 5;
   top: calc(env(safe-area-inset-top) + 8px); right: calc(env(safe-area-inset-right) + 8px);
   width: 36px; height: 36px; border-radius: 50%; background: rgba(0,0,0,.35); color: rgba(255,255,255,.8); font-size: 16px;
 }
+#game.focus #gFocusCalib { right: auto; left: calc(env(safe-area-inset-left) + 8px); font-size: 18px; }
 #hint { text-align: center; color: var(--muted); font-size: 13px; min-height: 17px; }
 
 /* janelas */
@@ -169,6 +170,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
     <button class="btn" id="gRestart">↺ Recomeçar</button>
   </div>
   <button id="gUnfocus" aria-label="Sair da tela cheia">✕</button>
+  <button id="gFocusCalib" aria-label="Nivelar">⦿</button>
 </section>
 
 <div class="overlay" id="ovWin" hidden>
