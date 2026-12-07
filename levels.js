@@ -12,13 +12,13 @@
 
   const DIFFS = [
     { id: "facil", name: "Fácil", desc: "Labirintos pequenos e poucos buracos.",
-      cols: [4, 6], rows: [6, 9], holes: [2, 7], pathHoles: [0, 3], R: 0.26, lip: 1.5, braid: 0, guide: true, cpEvery: 4 },
+      cols: [4, 5], rows: [8, 10], holes: [2, 7], pathHoles: [0, 3], R: 0.26, lip: 1.5, braid: 0, guide: true, cpEvery: 4 },
     { id: "medio", name: "Médio", desc: "Mais buracos no caminho.",
-      cols: [5, 7], rows: [8, 11], holes: [6, 12], pathHoles: [3, 6], R: 0.28, lip: 2.5, braid: 0, guide: true, cpEvery: 6 },
+      cols: [5, 6], rows: [10, 12], holes: [6, 13], pathHoles: [3, 6], R: 0.28, lip: 2.5, braid: 0, guide: true, cpEvery: 6 },
     { id: "dificil", name: "Difícil", desc: "Labirintos maiores, cheios de buracos.",
-      cols: [6, 8], rows: [10, 13], holes: [11, 19], pathHoles: [5, 9], R: 0.30, lip: 3.5, braid: 0.08, guide: false },
+      cols: [6, 7], rows: [12, 14], holes: [12, 20], pathHoles: [5, 9], R: 0.30, lip: 3.5, braid: 0.08, guide: false },
     { id: "mestre", name: "Mestre", desc: "Buracos grandes até nas curvas, que puxam a bolinha.",
-      cols: [7, 9], rows: [12, 14], holes: [17, 28], pathHoles: [8, 14], R: 0.32, lip: 4.5, braid: 0.12, guide: false, turnHoles: true },
+      cols: [7, 8], rows: [14, 16], holes: [18, 30], pathHoles: [8, 14], R: 0.32, lip: 4.5, braid: 0.12, guide: false, turnHoles: true },
   ];
   const PHASES = 10;
 

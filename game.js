@@ -7,11 +7,15 @@
 
   // ---------- física (unidades = casas do labirinto, tempo em segundos) ----------
   const ACC = 46;          // aceleração com o tabuleiro em pé (já reduzida para ficar jogável)
-  const FRICTION = 0.75;   // atrito de rolamento
+  const FRICTION = 0.35;   // resistência do ar/rolamento proporcional à velocidade (baixa = bola pesada mantém o embalo)
+  const ROLL_RES = 1.5;    // resistência de rolamento constante: freia de leve até parar
+  const START_ACC = 1.6;   // aceleração mínima para a bola parada "desgrudar" (bola pesada não sai com qualquer inclinação)
   const MAXV = 9;          // velocidade máxima
-  const BOUNCE = 0.32;     // quanto a bolinha quica na parede
+  const BOUNCE = 0.15;     // quanto a bolinha quica na parede (pesada: bate e quase para)
+  const SCRAPE = 0.96;     // quanto do deslize ao longo da parede sobra depois de uma batida
   const MAX_TILT = 35 * Math.PI / 180;
-  const MARGIN = 0.42;     // moldura de madeira em volta do labirinto
+  const MARGIN = 0.42;     // moldura de madeira mínima em volta do labirinto (cresce para encher a tela)
+  let MX = MARGIN, MY = MARGIN; // moldura real dos lados e de cima/baixo
 
   // ---------- dados salvos ----------
   const KEY = "labirinto-ik-v1";
@@ -21,6 +25,7 @@
     try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* sem armazenamento */ }
     s = s || {};
     s.unlocked = s.unlocked || [1, 1, 1, 1];
+    if (s.levels !== 2) { s.best = {}; s.unlocked = [1, 1, 1, 1]; s.levels = 2; } // fases refeitas: recordes antigos não valem
     s.best = s.best || {};
     s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1" }, s.settings || {});
     return s;
@@ -104,15 +109,16 @@
       let last = 0;
       for (let i = 0; i < len; i++) { last = last * 0.97 + (Math.random() * 2 - 1) * 0.03; d[i] = last * 8; }
       const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-      rollFilter = ctx.createBiquadFilter(); rollFilter.type = "bandpass"; rollFilter.frequency.value = 300; rollFilter.Q.value = 0.8;
+      rollFilter = ctx.createBiquadFilter(); rollFilter.type = "bandpass"; rollFilter.frequency.value = 160; rollFilter.Q.value = 1.1;
       rollGain = ctx.createGain(); rollGain.gain.value = 0;
       src.connect(rollFilter).connect(rollGain).connect(ctx.destination); src.start();
     }
     function roll(speed) {
       if (!ctx || !rollGain) return;
-      const g = on() ? Math.min(speed / 7, 1) * 0.22 : 0;
+      // bola pesada: ronco grave que sobe um pouco com a velocidade
+      const g = on() ? Math.min(speed / 6, 1) * 0.3 : 0;
       rollGain.gain.setTargetAtTime(g, ctx.currentTime, 0.05);
-      rollFilter.frequency.setTargetAtTime(220 + speed * 70, ctx.currentTime, 0.05);
+      rollFilter.frequency.setTargetAtTime(120 + speed * 40, ctx.currentTime, 0.05);
     }
     function tone(freq, dur, type, vol, slideTo, delay) {
       if (!ctx || !on()) return;
@@ -126,7 +132,12 @@
     }
     return {
       unlock, roll,
-      hit(v) { tone(1300 + Math.random() * 300, 0.05, "triangle", Math.min(0.05 + v * 0.05, 0.35)); },
+      // "toc" grave de metal na madeira: corpo grave + estalo curto, mais forte quanto mais rápida a batida
+      hit(v) {
+        const vol = Math.min(0.08 + v * 0.07, 0.55);
+        tone(170 + Math.random() * 40, 0.11, "sine", vol, 85);
+        tone(700 + Math.random() * 150, 0.025, "triangle", vol * 0.35);
+      },
       fall() { tone(420, 0.35, "sine", 0.35, 70); tone(90, 0.25, "triangle", 0.4, 50, 0.3); },
       ping() { tone(1046, 0.18, "sine", 0.18); tone(1568, 0.22, "sine", 0.12, null, 0.07); },
       win() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.3, "triangle", 0.22, null, i * 0.1)); },
@@ -330,8 +341,11 @@
     const n = Math.min(24, Math.max(2, Math.ceil(Math.hypot(b.vx, b.vy) * dt / 0.03)));
     const h = dt / n;
     let impact = 0;
+    const resting = Math.hypot(b.vx, b.vy) < 0.05 && Math.hypot(ax, ay) < START_ACC;
     for (let s = 0; s < n; s++) {
+      if (resting) { b.vx = b.vy = 0; break; }
       b.vx += ax * h; b.vy += ay * h;
+      { const sp0 = Math.hypot(b.vx, b.vy); if (sp0 > 1e-6) { const k = Math.max(0, sp0 - ROLL_RES * h) / sp0; b.vx *= k; b.vy *= k; } }
       // borda dos buracos puxa a bolinha
       for (const o of L.holes) {
         const dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy), reach = o.R + r * 0.5;
@@ -356,8 +370,9 @@
         }
         const vn = b.vx * dx + b.vy * dy;
         if (vn < 0) {
-          b.vx -= (1 + BOUNCE) * vn * dx; b.vy -= (1 + BOUNCE) * vn * dy;
-          b.vx *= 0.995; b.vy *= 0.995;
+          // separa a velocidade em "contra a parede" (quica pouco) e "ao longo da parede" (raspa e perde um pouco)
+          const tx = b.vx - vn * dx, ty = b.vy - vn * dy;
+          b.vx = -BOUNCE * vn * dx + tx * SCRAPE; b.vy = -BOUNCE * vn * dy + ty * SCRAPE;
           impact = Math.max(impact, -vn);
         }
       }
@@ -372,7 +387,7 @@
     }
     if (!state.started && Math.hypot(b.x - L.start.x, b.y - L.start.y) > 0.05) state.started = true;
     state.hitCool -= dt;
-    if (impact > 1.2 && state.hitCool <= 0) { audio.hit(impact); state.hitCool = 0.06; if (impact > 3) vibrate(Math.min(25, 6 + impact * 3)); }
+    if (impact > 1.2 && state.hitCool <= 0) { audio.hit(impact); state.hitCool = 0.06; if (impact > 2) vibrate(Math.min(30, 8 + impact * 3)); }
     audio.roll(Math.hypot(b.vx, b.vy));
   }
 
@@ -419,8 +434,12 @@
     const L = state.L; if (!L) return;
     dpr = Math.min(window.devicePixelRatio || 1, 3);
     const w = stage.clientWidth, h = stage.clientHeight;
-    const W = L.cols + MARGIN * 2, H = L.rows + MARGIN * 2;
-    scale = Math.max(8, Math.min(w / W, h / H));
+    // tamanho pela moldura mínima; a sobra de tela vira moldura mais grossa (até um limite, para iPad/computador)
+    scale = Math.max(8, Math.min(w / (L.cols + MARGIN * 2), h / (L.rows + MARGIN * 2)));
+    const cap = MARGIN * 2.5;
+    MX = Math.min(cap, Math.max(MARGIN, (w / scale - L.cols) / 2 - 0.001));
+    MY = Math.min(cap, Math.max(MARGIN, (h / scale - L.rows) / 2 - 0.001));
+    const W = L.cols + MX * 2, H = L.rows + MY * 2;
     canvas.style.width = W * scale + "px"; canvas.style.height = H * scale + "px";
     canvas.width = Math.round(W * scale * dpr); canvas.height = Math.round(H * scale * dpr);
     boardImg = drawBoard(L);
@@ -429,7 +448,7 @@
   // muda a orientação: o sensor muda de eixo, então nivela de novo
   addEventListener("orientationchange", () => setTimeout(() => { calibrate(); if (!$("game").hidden) layout(); }, 300));
 
-  function unitTransform(c) { const k = scale * dpr; c.setTransform(k, 0, 0, k, MARGIN * k, MARGIN * k); }
+  function unitTransform(c) { const k = scale * dpr; c.setTransform(k, 0, 0, k, MX * k, MY * k); }
 
   function drawBoard(L) {
     const off = document.createElement("canvas"); off.width = canvas.width; off.height = canvas.height;
@@ -453,9 +472,10 @@
       c.stroke();
     }
     // moldura
-    c.lineWidth = MARGIN * k;
-    c.strokeStyle = "rgba(80, 40, 12, .38)";
-    c.strokeRect(MARGIN * k / 2, MARGIN * k / 2, off.width - MARGIN * k, off.height - MARGIN * k);
+    const fx = MX * k, fy = MY * k;
+    c.fillStyle = "rgba(80, 40, 12, .38)";
+    c.fillRect(0, 0, off.width, fy); c.fillRect(0, off.height - fy, off.width, fy);
+    c.fillRect(0, fy, fx, off.height - 2 * fy); c.fillRect(off.width - fx, fy, fx, off.height - 2 * fy);
     c.strokeStyle = "rgba(255, 225, 180, .25)"; c.lineWidth = 1.5 * dpr;
     c.strokeRect(dpr, dpr, off.width - 2 * dpr, off.height - 2 * dpr);
 
@@ -506,7 +526,7 @@
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = color; ctx.font = `bold ${Math.round(size * k)}px -apple-system, sans-serif`;
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillText(str, (x + MARGIN) * k, (y + MARGIN) * k);
+    ctx.fillText(str, (x + MX) * k, (y + MY) * k);
     ctx.restore();
   }
 
