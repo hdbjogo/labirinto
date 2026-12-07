@@ -15,7 +15,7 @@ O jogo do tabuleiro de madeira com labirinto: incline e leve a bolinha de metal 
   - **Dedo:** arrastar, como se fosse um joystick (opção nos Ajustes).
   - **Computador:** arrastar com o mouse, setas ou W A S D.
   - **Controle de videogame:** analógico esquerdo ou direcional inclina, Start pausa, A/✕ aperta o botão principal das janelas.
-- A borda dos buracos puxa a bolinha. Sons sintetizados (rolamento, batida, queda e chegada). Vibração no Android; no iPhone, toque leve só onde o Safari permitir.
+- A borda dos buracos puxa a bolinha. Rolamento e batidas usam gravações reais em `sons/`: recortes de "rolling ball wood floor various", de **twinpix** no Freesound (licença CC0), obrigado! São 3 loops de rolamento por velocidade e 3 batidas por força. Queda e chegada são sintetizadas. Vibração no Android; no iPhone, toque leve só onde o Safari permitir.
 - Recorde de tempo por fase, salvo no aparelho.
 
 As fases são geradas por código com semente fixa (`levels.js`), então são sempre as mesmas. Cada uma passa por um teste que só aceita a fase se existir um caminho com folga, sem passar perto dos buracos.
