@@ -5,10 +5,11 @@ O jogo do tabuleiro de madeira com labirinto: incline e leve a bolinha de metal 
 **Jogar:** https://hdbjogo.github.io/labirinto/
 
 - **4 níveis, 10 fases cada** (40 fases). Dentro de cada nível, as fases vão liberando em ordem.
-  - **Fácil:** labirintos pequenos, poucos buracos, linha-guia e números. Se cair, volta ao último número.
-  - **Médio:** mais buracos no caminho, ainda com linha-guia e números.
-  - **Difícil:** sem linha-guia. Se cair, volta ao começo.
-  - **Mestre:** buracos maiores, até nas curvas. Sem guia.
+  - **Fácil:** labirintos pequenos, poucos buracos.
+  - **Médio:** mais buracos no caminho.
+  - **Difícil:** labirintos maiores, cheios de buracos.
+  - **Mestre:** buracos maiores, até nas curvas.
+  - Só caminhos e buracos na tela, sem linha-guia. Se cair, volta ao começo.
 - **Controles:**
   - **Celular:** inclinação pelo sensor (giroscópio/acelerômetro, evento `deviceorientation`). No iPhone, o Safari pede permissão no primeiro toque. **Nivelar** usa o jeito que você está segurando como "reto".
   - **Dedo:** arrastar, como se fosse um joystick (opção nos Ajustes).

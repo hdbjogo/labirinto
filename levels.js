@@ -11,13 +11,13 @@
   const SAFE = 0.12;       // folga extra exigida no teste de "dá para passar"
 
   const DIFFS = [
-    { id: "facil", name: "Fácil", desc: "Labirintos pequenos, poucos buracos e linha-guia. Se cair, volta ao último número.",
+    { id: "facil", name: "Fácil", desc: "Labirintos pequenos e poucos buracos.",
       cols: [4, 6], rows: [6, 9], holes: [2, 7], pathHoles: [0, 3], R: 0.26, lip: 1.5, braid: 0, guide: true, cpEvery: 4 },
-    { id: "medio", name: "Médio", desc: "Mais buracos no caminho. Ainda com linha-guia e números.",
+    { id: "medio", name: "Médio", desc: "Mais buracos no caminho.",
       cols: [5, 7], rows: [8, 11], holes: [6, 12], pathHoles: [3, 6], R: 0.28, lip: 2.5, braid: 0, guide: true, cpEvery: 6 },
-    { id: "dificil", name: "Difícil", desc: "Sem linha-guia. Caiu, volta para o começo.",
+    { id: "dificil", name: "Difícil", desc: "Labirintos maiores, cheios de buracos.",
       cols: [6, 8], rows: [10, 13], holes: [11, 19], pathHoles: [5, 9], R: 0.30, lip: 3.5, braid: 0.08, guide: false },
-    { id: "mestre", name: "Mestre", desc: "Buracos grandes até nas curvas, que puxam a bolinha. Sem guia.",
+    { id: "mestre", name: "Mestre", desc: "Buracos grandes até nas curvas, que puxam a bolinha.",
       cols: [7, 9], rows: [12, 14], holes: [17, 28], pathHoles: [8, 14], R: 0.32, lip: 4.5, braid: 0.12, guide: false, turnHoles: true },
   ];
   const PHASES = 10;
@@ -257,7 +257,7 @@
       di, pi, id: D.id, cols, rows, rects, buckets: buildBuckets(cols, rows, rects),
       start: { x: 0.5, y: 0.5 }, goal: { x: gx + 0.5, y: gy + 0.5, R: GOAL_R },
       lip: D.lip, ballR: BALL_R, fall: FALL, wallT: T, holes: [], guide: null, checkpoints: [],
-      restartAtCheckpoint: !!D.guide,
+      restartAtCheckpoint: false, // caiu, volta sempre ao começo
     };
     const wg = wallGrid(L);
     if (!reachable(L, wg, [])) return null;
@@ -340,13 +340,8 @@
     if (holes.length < Math.ceil(total * 0.8)) return null;
 
     L.holes = holes;
-    if (D.guide) {
-      L.guide = buildGuide(L, path, holes);
-      let n = 1;
-      for (let i = D.cpEvery; i < path.length - 2; i += D.cpEvery) {
-        L.checkpoints.push({ x: L.guide[i][0], y: L.guide[i][1], n: n++ });
-      }
-    }
+    // Sem linha-guia e sem números na tela: só caminhos e buracos.
+    // (O teste da linha-guia continua no gerador acima para as fases saírem iguais às de antes.)
     L.pathLen = path.length;
     return L;
   }
