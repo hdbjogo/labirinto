@@ -169,6 +169,12 @@
       unlock, roll,
       // "toc" grave de metal na madeira: corpo grave + estalo curto, mais forte quanto mais rápida a batida
       hit(v) {
+        // "tranco" grave e curto: o alto-falante faz o celular tremer na mão (no iPhone, site não consegue vibrar de verdade)
+        if (save.settings.vibe === "1" && v > 1.5) {
+          const k = Math.min(1, (v - 1.5) / 4);
+          tone(120, 0.09, "sine", 0.25 + k * 0.5, 55);
+          tone(240, 0.03, "sine", 0.08 + k * 0.15, 120);
+        }
         if (rec && ctx && on()) {
           // batida gravada pela força: fraca, média ou forte
           const i = v < 2 ? 0 : v < 3.5 ? 1 : 2, src = ctx.createBufferSource(), g = ctx.createGain();
