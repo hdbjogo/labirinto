@@ -202,7 +202,9 @@
   const keys = {};
   addEventListener("keydown", (e) => {
     keys[e.key.toLowerCase()] = true;
-    if (e.key === "Escape" && state.mode === "play") pause();
+    if (e.key === "Escape" && $("game").classList.contains("focus")) setFocus(false);
+    else if (e.key === "Escape" && state.mode === "play") pause();
+    if (e.key.toLowerCase() === "f" && !$("game").hidden) setFocus(!$("game").classList.contains("focus"));
     if (e.key.startsWith("Arrow")) e.preventDefault();
   });
   addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
@@ -578,6 +580,22 @@
   // ---------- botões ----------
   $("phBack").onclick = () => { renderMenu(); show("menu"); };
   $("gBack").onclick = pause;
+  // modo só tabuleiro: esconde placar e botões; onde o navegador deixa (computador, Android, iPad), entra em tela cheia de verdade
+  function setFocus(on) {
+    $("game").classList.toggle("focus", on);
+    const d = document, el = d.documentElement;
+    const fsEl = d.fullscreenElement || d.webkitFullscreenElement;
+    try {
+      if (on && !fsEl) { const req = el.requestFullscreen || el.webkitRequestFullscreen; if (req) { const r = req.call(el); if (r && r.catch) r.catch(() => {}); } }
+      if (!on && fsEl) { const ex = d.exitFullscreen || d.webkitExitFullscreen; if (ex) { const r = ex.call(d); if (r && r.catch) r.catch(() => {}); } }
+    } catch (e) { /* sem tela cheia: fica só o modo do jogo */ }
+    requestAnimationFrame(() => { if (!$("game").hidden) layout(); });
+  }
+  $("gFocus").onclick = () => setFocus(true);
+  $("gUnfocus").onclick = (e) => { e.stopPropagation(); setFocus(false); };
+  // saiu da tela cheia pelo navegador (Esc, gesto): sai do modo também
+  const onFs = () => { if (!(document.fullscreenElement || document.webkitFullscreenElement) && $("game").classList.contains("focus")) setFocus(false); };
+  document.addEventListener("fullscreenchange", onFs); document.addEventListener("webkitfullscreenchange", onFs);
   $("gCalib").onclick = () => { if (save.settings.control === "tilt") enableGyro(true); calibrate(); toast("Nivelado: esse jeito de segurar agora é o \"reto\""); };
   $("gRestart").onclick = () => { if (state.mode === "play" || state.mode === "paused") resetPhase(); };
   $("pResume").onclick = resume;
