@@ -19,6 +19,7 @@ O jogo do tabuleiro de madeira com labirinto: incline e leve a bolinha de metal 
 - Recorde de tempo por fase, salvo no aparelho.
 - **Temas** (Ajustes → Tabuleiro e Bolinha): Clássico, Bordo (madeira clara), Papelão, Jardim (sebe e cascalho) e Pedra. Bolinhas: clássica, cromo, grafite, prata martelada, madeira e cristal (com efeito de lente). "Auto" usa a bolinha do tabuleiro.
   - Texturas e bolinhas renderizadas no Blender por `blender/temas.py` (texturas emendáveis, vistas de cima). Para gerar de novo: `flatpak run org.blender.Blender -b --python "$PWD/blender/temas.py"` (ou só alguns: `-- jardim cristal`).
+  - As bolinhas de madeira e prata martelada **giram** de verdade ao rolar: o Blender exporta a textura aberta (`*-tex.jpg`, como um mapa-múndi) e as camadas de luz/brilho paradas; o jogo monta a esfera a cada quadro. Cromo, grafite e cristal são lisas (o reflexo não gira nem na vida real).
 
 As fases são geradas por código com semente fixa (`levels.js`), então são sempre as mesmas. Cada uma passa por um teste que só aceita a fase se existir um caminho com folga, sem passar perto dos buracos.
 

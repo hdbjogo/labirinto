@@ -55,12 +55,108 @@
     const im = images[src];
     return im.complete && im.naturalWidth ? im : null;
   }
+  // ---------- bolinha que gira de verdade ----------
+  // textura aberta (mapa-múndi) gira com a bolinha; luz e brilho ficam parados (vêm do Blender)
+  const ROLL = {
+    madeira: { tex: "bolas/madeira-tex.jpg", luz: "bolas/madeira-luz.png", brilho: "bolas/madeira-brilho.png" },
+    prata: { tex: "bolas/prata-tex.jpg", base: "bolas/prata-liso.png" },
+  };
+  const spinM = [1, 0, 0, 0, 1, 0, 0, 0, 1]; // orientação: mundo = M · corpo (x direita, y para baixo, z para dentro da tela)
+  let spinN = 0;
+  // rola sem deslizar: o ponto que toca o chão fica parado
+  function spin(vx, vy, dt, R) {
+    const sp = Math.hypot(vx, vy); if (sp < 1e-4) return;
+    const th = sp * dt / R, ax = vy / sp, ay = -vx / sp, c = Math.cos(th), s = Math.sin(th), t = 1 - c;
+    const r = [t * ax * ax + c, t * ax * ay, s * ay, t * ax * ay, t * ay * ay + c, -s * ax, -s * ay, s * ax, c];
+    const m = spinM.slice();
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) spinM[i * 3 + j] = r[i * 3] * m[j] + r[i * 3 + 1] * m[3 + j] + r[i * 3 + 2] * m[6 + j];
+    if (++spinN % 120 === 0) { // tira o erro acumulado (Gram-Schmidt nas colunas)
+      const col = (j) => [spinM[j], spinM[3 + j], spinM[6 + j]], put = (j, v) => { spinM[j] = v[0]; spinM[3 + j] = v[1]; spinM[6 + j] = v[2]; };
+      const nrm = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
+      const a0 = nrm(col(0)); let a1 = col(1); const d = a0[0] * a1[0] + a0[1] * a1[1] + a0[2] * a1[2];
+      a1 = nrm(a1.map((x, i) => x - d * a0[i]));
+      put(0, a0); put(1, a1); put(2, [a0[1] * a1[2] - a0[2] * a1[1], a0[2] * a1[0] - a0[0] * a1[2], a0[0] * a1[1] - a0[1] * a1[0]]);
+    }
+  }
+  const pixCache = {};
+  function pixels(im, w, h) { // imagem redimensionada em bytes (guardada por tamanho)
+    const key = im.src + "@" + w + "x" + h;
+    if (!pixCache[key]) {
+      const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+      const c = cv.getContext("2d"); c.imageSmoothingQuality = "high"; c.drawImage(im, 0, 0, w, h);
+      pixCache[key] = c.getImageData(0, 0, w, h).data;
+    }
+    return pixCache[key];
+  }
+  // conversão sRGB <-> linear por tabela (para misturar luz e cor do jeito certo)
+  const TO_LIN = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  const TO_SRGB = new Uint8ClampedArray(4096).map((_, i) => { const c = i / 4095; return 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055); });
+  const enc = (v) => TO_SRGB[v >= 1 ? 4095 : (v * 4095) | 0];
+  const rollCache = {};
+  function rollPrep(id, D) {
+    const spec = ROLL[id], tex = img(spec.tex), a = img(spec.luz || spec.base), b = spec.brilho ? img(spec.brilho) : true;
+    if (!tex || !a || !b) return null;
+    const key = id + ":" + D;
+    if (rollCache[key]) return rollCache[key];
+    const A = pixels(a, D, D), B = spec.brilho ? pixels(b, D, D) : null;
+    const idx = [], nx = [], ny = [], nz = [];
+    for (let py = 0; py < D; py++) for (let px = 0; px < D; px++) {
+      const p = (py * D + px) * 4; if (!A[p + 3]) continue;
+      const fx = (px + 0.5) / D * 2 - 1, fy = (py + 0.5) / D * 2 - 1, q = 1 - fx * fx - fy * fy;
+      idx.push(p); nx.push(fx); ny.push(fy); nz.push(-Math.sqrt(Math.max(0, q)));
+    }
+    const cv = document.createElement("canvas"); cv.width = cv.height = D;
+    const c = cv.getContext("2d"), out = c.createImageData(D, D);
+    const T = pixels(tex, tex.naturalWidth, tex.naturalHeight);
+    return (rollCache[key] = { cv, c, out, A, B, T, tw: tex.naturalWidth, th: tex.naturalHeight, H: new Float32Array(D * D),
+      idx: Int32Array.from(idx), nx: Float32Array.from(nx), ny: Float32Array.from(ny), nz: Float32Array.from(nz) });
+  }
+  // desenha a bolinha girando em (x, y) com raio r (unidades do tabuleiro); false se as imagens não chegaram
+  function drawRolling(c2, id, x, y, r) {
+    const D = Math.max(8, Math.min(320, Math.round(2 * r * scale * dpr)));
+    const R = rollPrep(id, D); if (!R) return false;
+    const m = spinM, o = R.out.data, A = R.A, B = R.B, T = R.T, tw = R.tw, th = R.th, wood = !!B;
+    const TAU2 = Math.PI * 2;
+    for (let i = 0; i < R.idx.length; i++) {
+      const nx = R.nx[i], ny = R.ny[i], nz = R.nz[i];
+      // direção no corpo da bolinha (M transposta), depois eixos do Blender (y para cima, z para a câmera)
+      const dx = m[0] * nx + m[3] * ny + m[6] * nz, dy = m[1] * nx + m[4] * ny + m[7] * nz, dz = m[2] * nx + m[5] * ny + m[8] * nz;
+      let u = Math.atan2(-dy, dx) / TAU2; if (u < 0) u += 1;
+      const v = Math.asin(dz < -1 ? 1 : dz > 1 ? -1 : -dz) / Math.PI + 0.5;
+      const t = ((Math.min(th - 1, ((1 - v) * th) | 0) * tw) + Math.min(tw - 1, (u * tw) | 0)) * 4;
+      const p = R.idx[i];
+      if (wood) {
+        // cor × luz (a camada de luz veio pela metade) + brilho, tudo em linear
+        o[p] = enc(TO_LIN[T[t]] * TO_LIN[A[p]] * 2 + TO_LIN[B[p]]);
+        o[p + 1] = enc(TO_LIN[T[t + 1]] * TO_LIN[A[p + 1]] * 2 + TO_LIN[B[p + 1]]);
+        o[p + 2] = enc(TO_LIN[T[t + 2]] * TO_LIN[A[p + 2]] * 2 + TO_LIN[B[p + 2]]);
+        o[p + 3] = A[p + 3];
+      } else R.H[p >> 2] = T[t] / 255;   // prata: guarda a altura dos amassados para o segundo passo
+    }
+    if (!wood) { // amassados entortam o reflexo: pega o reflexo parado deslocado pela inclinação do amassado
+      const H = R.H, K = D * 0.09;
+      for (let i = 0; i < R.idx.length; i++) {
+        const p = R.idx[i], q = p >> 2, px = q % D, py = (q / D) | 0;
+        const gx = H[q + (px < D - 1 ? 1 : 0)] - H[q - (px > 0 ? 1 : 0)], gy = H[q + (py < D - 1 ? D : 0)] - H[q - (py > 0 ? D : 0)];
+        let sx = Math.round(px - gx * K), sy = Math.round(py - gy * K);
+        sx = sx < 0 ? 0 : sx >= D ? D - 1 : sx; sy = sy < 0 ? 0 : sy >= D ? D - 1 : sy;
+        let s = (sy * D + sx) * 4; if (!A[s + 3]) s = p;
+        const k = 0.8 + 0.35 * H[q];
+        o[p] = A[s] * k; o[p + 1] = A[s + 1] * k; o[p + 2] = A[s + 2] * k; o[p + 3] = A[p + 3];
+      }
+    }
+    R.c.putImageData(R.out, 0, 0);
+    c2.drawImage(R.cv, x - r, y - r, r * 2, r * 2);
+    return true;
+  }
+
   function curTheme() { const id = THEMES[save.settings.theme] ? save.settings.theme : "classico"; return Object.assign({ id }, THEMES[id]); }
   function curBall() { const b = save.settings.ball; return BALLS[b] ? b : curTheme().ball; }
   function preloadLook() {
     const t = curTheme();
     if (t.id !== "classico") { img(`temas/${t.id}/chao.jpg`); img(`temas/${t.id}/parede.jpg`); }
     if (curBall() !== "classica") img(`bolas/${curBall()}.png`);
+    const rs = ROLL[curBall()]; if (rs) Object.values(rs).forEach(img);
   }
   function persist() { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* ignora */ } }
 
@@ -769,7 +865,7 @@
         ctx.strokeStyle = "rgba(0, 0, 0, .35)"; ctx.lineWidth = r * 0.06;
         ctx.beginPath(); ctx.arc(x, y, r * 0.97, 0, Math.PI * 2); ctx.stroke();
       }
-      ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+      if (!(ROLL[bk] && drawRolling(ctx, bk, x, y, r))) ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
       if (bk === "cristal") {   // brilho forte para a bolinha transparente não sumir
         const hg = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, 0, x - r * 0.38, y - r * 0.42, r * 0.45);
         hg.addColorStop(0, "rgba(255, 255, 255, .95)"); hg.addColorStop(1, "rgba(255, 255, 255, 0)");
@@ -804,6 +900,7 @@
       readInput(dt);
       if (state.mode === "play") {
         step(dt);
+        spin(state.ball.vx, state.ball.vy, dt, state.L.ballR);
         if (state.started && state.mode === "play") state.time += dt;
         updateHud();
       } else if (state.mode === "falling" || state.mode === "winning") {

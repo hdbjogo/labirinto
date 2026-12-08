@@ -210,6 +210,38 @@ def render_ball(path, build, res=256, glass=False):
     print("ok", path)
 
 
+def render_equirect(path, build, w=512, h=256):
+    """pinta a superfície da bolinha aberta como mapa-múndi: u = longitude (0..1), v = latitude (baixo..cima);
+    direção = (cos lat cos lon, cos lat sen lon, sen lat) nas coordenadas do objeto"""
+    sc = reset()
+    bpy.ops.mesh.primitive_plane_add(size=2)
+    ob = bpy.context.object
+    ob.scale = (2, 1, 1)
+    mat = bpy.data.materials.new("mat")
+    ob.data.materials.append(mat)
+    g = G(mat)
+    tc = g.n("ShaderNodeTexCoord")
+    sep = g.n("ShaderNodeSeparateXYZ", ins={"Vector": tc.outputs["UV"]})
+    lon = g.m("MULTIPLY", sep.outputs["X"], TAU)
+    lat = g.m("MULTIPLY", g.m("SUBTRACT", sep.outputs["Y"], 0.5), math.pi)
+    cl = g.m("COSINE", lat)
+    vec = g.n("ShaderNodeCombineXYZ", ins={"X": g.m("MULTIPLY", cl, g.m("COSINE", lon)),
+                                            "Y": g.m("MULTIPLY", cl, g.m("SINE", lon)),
+                                            "Z": g.m("SINE", lat)}).outputs[0]
+    g.set(g.n("ShaderNodeOutputMaterial"), "Surface", build(g, vec))
+    add_camera(4.0)
+    world_color(0.0)
+    sc.render.resolution_x, sc.render.resolution_y = w, h
+    sc.cycles.samples = 4
+    sc.cycles.use_denoising = False
+    sc.cycles.filter_width = 0.5
+    sc.render.image_settings.file_format = "JPEG"
+    sc.render.image_settings.quality = 88
+    sc.render.filepath = path
+    bpy.ops.render.render(write_still=True)
+    print("ok", path)
+
+
 # ---------------- temas ----------------
 
 def wood(g, light, dark, streak=(0.5, 9.0), off=0.0):
@@ -313,20 +345,57 @@ def bola_grafite(g):
     return g.bsdf(lin("#4a4e55"), 0.12, metal=1.0, coat=0.6)
 
 
+def obj(g, vec):
+    return vec if vec is not None else g.n("ShaderNodeTexCoord").outputs["Object"]
+
+
+def prata_dents(g, vec=None):
+    """amassados da prata martelada (altura)"""
+    v = obj(g, vec)
+    vor = g.n("ShaderNodeTexVoronoi", {"feature": "SMOOTH_F1"}, {"Vector": v, "Scale": 14.0})
+    fine = g.n("ShaderNodeTexNoise", ins={"Vector": v, "Scale": 60.0, "Detail": 2.0})
+    return g.m("ADD", vor.outputs["Distance"], g.m("MULTIPLY", fine.outputs["Fac"], 0.2))
+
+
 def bola_prata(g):
-    tc = g.n("ShaderNodeTexCoord")
-    vor = g.n("ShaderNodeTexVoronoi", {"feature": "SMOOTH_F1"}, {"Vector": tc.outputs["Object"], "Scale": 14.0})
-    fine = g.n("ShaderNodeTexNoise", ins={"Vector": tc.outputs["Object"], "Scale": 60.0, "Detail": 2.0})
-    h = g.m("ADD", vor.outputs["Distance"], g.m("MULTIPLY", fine.outputs["Fac"], 0.2))
-    return g.bsdf((0.86, 0.86, 0.87, 1), 0.16, h, 0.35, dist=0.05, metal=1.0)
+    return g.bsdf((0.86, 0.86, 0.87, 1), 0.16, prata_dents(g), 0.35, dist=0.05, metal=1.0)
+
+
+def prata_liso(g):
+    return g.bsdf((0.86, 0.86, 0.87, 1), 0.16, metal=1.0)
+
+
+def prata_tex(g, vec):
+    """mapa dos amassados para girar no jogo (claro = alto)"""
+    h = g.m("MULTIPLY", prata_dents(g, vec), 0.9)
+    return g.n("ShaderNodeEmission", ins={"Color": g.ramp(h, [(0.0, "#000000"), (1.0, "#ffffff")])}).outputs[0]
+
+
+def madeira_cor(g, vec=None):
+    wave = g.n("ShaderNodeTexWave", {"wave_type": "RINGS", "rings_direction": "X"},
+               {"Vector": obj(g, vec), "Scale": 1.1, "Distortion": 2.5, "Detail": 2.0, "Detail Scale": 1.2})
+    return g.ramp(wave.outputs["Fac"], [(0.0, "#4f220c"), (0.55, "#7e3914"), (1.0, "#99501f")]), wave.outputs["Fac"]
 
 
 def bola_madeira(g):
-    tc = g.n("ShaderNodeTexCoord")
-    wave = g.n("ShaderNodeTexWave", {"wave_type": "RINGS", "rings_direction": "X"},
-               {"Vector": tc.outputs["Object"], "Scale": 1.1, "Distortion": 2.5, "Detail": 2.0, "Detail Scale": 1.2})
-    col = g.ramp(wave.outputs["Fac"], [(0.0, "#4f220c"), (0.55, "#7e3914"), (1.0, "#99501f")])
-    return g.bsdf(col, 0.55, wave.outputs["Fac"], 0.03, coat=0.15)
+    col, fac = madeira_cor(g)
+    return g.bsdf(col, 0.55, fac, 0.03, coat=0.15)
+
+
+def madeira_tex(g, vec):
+    col, _ = madeira_cor(g, vec)
+    return g.n("ShaderNodeEmission", ins={"Color": col}).outputs[0]
+
+
+def madeira_luz(g):
+    """só a luz difusa (bolinha cinza 50% fosca, sem brilho: o jogo multiplica por 2 para não estourar)"""
+    p = g.n("ShaderNodeBsdfPrincipled", ins={"Base Color": (0.5, 0.5, 0.5, 1), "Roughness": 1.0, "Specular IOR Level": 0.0})
+    return p.outputs[0]
+
+
+def madeira_brilho(g):
+    """só o brilho (base preta com verniz)"""
+    return g.bsdf((0, 0, 0, 1), 0.55, coat=0.15)
 
 
 def bola_cristal(g):
@@ -352,3 +421,15 @@ for nome, (build, glass) in BOLAS.items():
     if ONLY and nome not in ONLY:
         continue
     render_ball(os.path.join(OUT_B, nome + OPT.get("sufixo", "") + ".png"), build, glass=glass)
+
+# bolinhas que giram no jogo: textura aberta (gira) + camadas de luz (ficam paradas)
+GIRAM = {
+    "madeira": [("madeira-tex.jpg", madeira_tex), ("madeira-luz.png", madeira_luz), ("madeira-brilho.png", madeira_brilho)],
+    "prata": [("prata-tex.jpg", prata_tex), ("prata-liso.png", prata_liso)],
+}
+for nome, partes in GIRAM.items():
+    if ONLY and nome not in ONLY:
+        continue
+    for arq, build in partes:
+        dest = os.path.join(OUT_B, arq)
+        (render_equirect if arq.endswith(".jpg") else render_ball)(dest, build)
