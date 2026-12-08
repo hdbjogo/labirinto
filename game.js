@@ -27,7 +27,7 @@
     s.unlocked = s.unlocked || [1, 1, 1, 1];
     if (s.levels !== 2) { s.best = {}; s.unlocked = [1, 1, 1, 1]; s.levels = 2; } // fases refeitas: recordes antigos não valem
     s.best = s.best || {};
-    s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1", theme: "classico", ball: "tema" }, s.settings || {});
+    s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1", fps: "60", theme: "classico", ball: "tema" }, s.settings || {});
     return s;
   })();
 
@@ -792,8 +792,13 @@
   }
 
   // ---------- laço principal ----------
+  // taxa de quadros escolhida nos Ajustes: pula quadros da tela para ficar em 30/60/120
+  // (acima do que a tela mostra não dá: numa tela de 60 Hz, 120 vira 60)
   let last = performance.now();
   function frame(now) {
+    requestAnimationFrame(frame);
+    const gap = 1000 / (+save.settings.fps || 60);
+    if (now - last < gap - 3) return;
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     if (state.L && !$("game").hidden) {
       readInput(dt);
@@ -807,7 +812,6 @@
       }
       drawFrame(now);
     }
-    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
