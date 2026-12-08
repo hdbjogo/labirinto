@@ -17,7 +17,9 @@ O jogo do tabuleiro de madeira com labirinto: incline e leve a bolinha de metal 
   - **Controle de videogame:** analógico esquerdo ou direcional inclina, Start pausa, A/✕ aperta o botão principal das janelas.
 - A borda dos buracos puxa a bolinha. Rolamento e batidas usam gravações reais em `sons/`: recortes de "rolling ball wood floor various", de **twinpix** no Freesound (licença CC0), obrigado! São 3 loops de rolamento por velocidade e 3 batidas por força. Queda e chegada são sintetizadas. Vibração no Android; no iPhone, toque leve só onde o Safari permitir.
 - Recorde de tempo por fase, salvo no aparelho.
+- **Temas** (Ajustes → Tabuleiro e Bolinha): Clássico, Bordo (madeira clara), Papelão, Jardim (sebe e cascalho) e Pedra. Bolinhas: clássica, cromo, grafite, prata martelada, madeira e cristal (com efeito de lente). "Auto" usa a bolinha do tabuleiro.
+  - Texturas e bolinhas renderizadas no Blender por `blender/temas.py` (texturas emendáveis, vistas de cima). Para gerar de novo: `flatpak run org.blender.Blender -b --python "$PWD/blender/temas.py"` (ou só alguns: `-- jardim cristal`).
 
 As fases são geradas por código com semente fixa (`levels.js`), então são sempre as mesmas. Cada uma passa por um teste que só aceita a fase se existir um caminho com folga, sem passar perto dos buracos.
 
-Arquivos: `index.html` (visual e telas), `game.js` (controles, física, desenho, sons), `levels.js` (gerador e teste das fases), `sw.js` (offline; mude `CACHE` ao publicar mudanças), `manifest.webmanifest` + ícones.
+Arquivos: `index.html` (visual e telas), `game.js` (controles, física, desenho, sons), `levels.js` (gerador e teste das fases), `sw.js` (offline; mude `CACHE` ao publicar mudanças), `temas/` e `bolas/` (imagens dos temas), `manifest.webmanifest` + ícones.

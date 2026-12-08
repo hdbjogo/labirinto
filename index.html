@@ -121,6 +121,19 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .seg button { flex: 1; min-height: 40px; border-radius: 10px; font-weight: 600; font-size: 14px; color: var(--ink-soft); }
 .seg button.on { background: var(--accent); color: var(--accent-ink); }
 .sheet ul { margin: 0; padding-left: 20px; color: var(--ink-soft); line-height: 1.5; }
+.looks { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.looks button {
+  aspect-ratio: 1; border-radius: 12px; border: 2px solid transparent; background: #c98f51 center / 200% no-repeat;
+  display: flex; align-items: flex-end; justify-content: center; padding-bottom: 4px; overflow: hidden; position: relative;
+  font-size: 11px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px #000, 0 0 2px #000;
+}
+.looks button i { position: absolute; left: 0; right: 0; top: 38%; height: 16%; background: center / 300%; box-shadow: 0 3px 4px rgba(0,0,0,.45); }
+.looks button.on, .balls button.on { border-color: var(--accent); }
+.balls { display: flex; gap: 4px; justify-content: space-between; }
+.balls button {
+  width: 40px; height: 40px; flex: none; border-radius: 50%; border: 2px solid transparent; background: var(--panel) center / 80% no-repeat;
+  font-size: 11px; font-weight: 700; color: var(--ink-soft);
+}
 #toast {
   position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 80px); transform: translateX(-50%);
   background: rgba(0,0,0,.8); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 20;
@@ -214,6 +227,8 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
     <div class="opt"><span>Vibração</span>
       <div class="seg" data-key="vibe"><button data-v="1">Ligada</button><button data-v="0">Desligada</button></div>
     </div>
+    <div class="opt"><span>Tabuleiro</span><div class="looks" id="themeList"></div></div>
+    <div class="opt"><span>Bolinha</span><div class="balls" id="ballList"></div></div>
     <button class="btn primary" id="sClose">Pronto</button>
   </div>
 </div>

@@ -1,7 +1,9 @@
 // Offline: guarda os arquivos do jogo. Com internet busca sempre a versão nova (validando no servidor);
 // sem internet usa a cópia guardada. Mude CACHE ao publicar mudanças.
-const CACHE = "labirinto-v13";
-const FILES = ["./", "index.html", "levels.js", "game.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "sons/rolar-lento.wav", "sons/rolar-medio.wav", "sons/rolar-rapido.wav", "sons/batida-fraca.wav", "sons/batida-media.wav", "sons/batida-forte.wav"];
+const CACHE = "labirinto-v14";
+const FILES = ["./", "index.html", "levels.js", "game.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png", "sons/rolar-lento.wav", "sons/rolar-medio.wav", "sons/rolar-rapido.wav", "sons/batida-fraca.wav", "sons/batida-media.wav", "sons/batida-forte.wav",
+  ...["bordo", "papelao", "jardim", "pedra"].flatMap((t) => [`temas/${t}/chao.jpg`, `temas/${t}/parede.jpg`]),
+  ...["cromo", "grafite", "prata", "madeira", "cristal"].map((b) => `bolas/${b}.png`)];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))));

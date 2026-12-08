@@ -27,9 +27,41 @@
     s.unlocked = s.unlocked || [1, 1, 1, 1];
     if (s.levels !== 2) { s.best = {}; s.unlocked = [1, 1, 1, 1]; s.levels = 2; } // fases refeitas: recordes antigos não valem
     s.best = s.best || {};
-    s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1" }, s.settings || {});
+    s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1", theme: "classico", ball: "tema" }, s.settings || {});
     return s;
   })();
+
+  // ---------- temas (texturas e bolinhas renderizadas no Blender: blender/temas.py) ----------
+  // tile = casas cobertas por uma repetição da textura; side = face da parede virada para a gente
+  const THEMES = {
+    classico: { name: "Clássico", ball: "classica" },
+    bordo: { name: "Bordo", ball: "cromo", tile: 3.2, wtile: 1.6, side: "#b89a6c", edge: "rgba(255, 250, 235, .5)", shadow: "rgba(70, 50, 20, .45)",
+      hole: ["#000", "#120c06", "#4a3820"], rimL: "rgba(255, 245, 220, .5)", rimD: "rgba(70, 50, 25, .7)", frame: "rgba(90, 65, 30, .22)", glow: "rgba(230, 205, 160, .3)" },
+    papelao: { name: "Papelão", ball: "madeira", tile: 4, wtile: 0.9, side: "#9c7340", edge: "rgba(255, 235, 200, .35)", shadow: "rgba(60, 35, 10, .5)",
+      hole: ["#000", "#140c04", "#5a3c18"], rimL: "rgba(255, 230, 190, .4)", rimD: "rgba(70, 40, 10, .7)", frame: "rgba(70, 45, 15, .18)", glow: "rgba(200, 150, 90, .3)" },
+    jardim: { name: "Jardim", ball: "cristal", tile: 2.6, wtile: 1.4, side: "#3c4a1a", edge: "rgba(220, 240, 150, .35)", shadow: "rgba(0, 0, 0, .6)",
+      hole: ["#000", "#050403", "#1e1a16"], rimL: "rgba(200, 190, 170, .35)", rimD: "rgba(0, 0, 0, .7)", frame: "rgba(0, 20, 0, .15)", glow: "rgba(120, 110, 100, .3)" },
+    pedra: { name: "Pedra", ball: "prata", tile: 3, wtile: 2.2, side: "#7f8b8b", edge: "rgba(240, 250, 250, .5)", shadow: "rgba(10, 10, 10, .55)",
+      hole: ["#000", "#0a0a0a", "#2e2c2a"], rimL: "rgba(220, 220, 215, .4)", rimD: "rgba(10, 10, 10, .7)", frame: "rgba(20, 25, 25, .2)", glow: "rgba(150, 150, 150, .3)" },
+  };
+  const BALLS = { classica: "Clássica", cromo: "Cromo", grafite: "Grafite", prata: "Prata martelada", madeira: "Madeira", cristal: "Cristal" };
+  const images = {};
+  function img(src) {
+    if (!images[src]) {
+      const im = new Image();
+      im.onload = () => { if (state.L && !$("game").hidden) layout(); };
+      im.src = src; images[src] = im;
+    }
+    const im = images[src];
+    return im.complete && im.naturalWidth ? im : null;
+  }
+  function curTheme() { const id = THEMES[save.settings.theme] ? save.settings.theme : "classico"; return Object.assign({ id }, THEMES[id]); }
+  function curBall() { const b = save.settings.ball; return BALLS[b] ? b : curTheme().ball; }
+  function preloadLook() {
+    const t = curTheme();
+    if (t.id !== "classico") { img(`temas/${t.id}/chao.jpg`); img(`temas/${t.id}/parede.jpg`); }
+    if (curBall() !== "classica") img(`bolas/${curBall()}.png`);
+  }
   function persist() { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* ignora */ } }
 
   // ---------- telas ----------
@@ -82,11 +114,48 @@
 
   // ---------- ajustes ----------
   function syncSettingsUI() {
+    renderLooks();
     document.querySelectorAll(".seg").forEach((seg) => {
       const k = seg.dataset.key;
       seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === save.settings[k]));
     });
   }
+  // escolha do tabuleiro e da bolinha (com amostras das texturas)
+  function renderLooks() {
+    const tl = $("themeList"), bl = $("ballList");
+    tl.innerHTML = ""; bl.innerHTML = "";
+    for (const [id, t] of Object.entries(THEMES)) {
+      const b = document.createElement("button");
+      b.className = id === curTheme().id ? "on" : "";
+      b.innerHTML = `<i></i>${t.name}`;
+      if (id === "classico") {
+        b.style.background = "linear-gradient(135deg, #d9a466, #b97c41)";
+        b.firstChild.style.background = "#e7bd84";
+      } else {
+        b.style.backgroundImage = `url(temas/${id}/chao.jpg)`;
+        b.firstChild.style.backgroundImage = `url(temas/${id}/parede.jpg)`;
+      }
+      b.onclick = () => { save.settings.theme = id; persist(); lookChanged(); };
+      tl.appendChild(b);
+    }
+    const opts = [["tema", "Auto"]].concat(Object.entries(BALLS));
+    for (const [id, name] of opts) {
+      const b = document.createElement("button");
+      b.className = (save.settings.ball === id || (id === "tema" && !BALLS[save.settings.ball])) ? "on" : "";
+      b.title = id === "tema" ? "A do tabuleiro" : name; b.setAttribute("aria-label", b.title);
+      if (id === "tema") b.textContent = "Auto";
+      else if (id === "classica") b.style.backgroundImage = "radial-gradient(circle at 38% 35%, rgba(255,255,255,.95) 0, rgba(255,255,255,0) 22%), radial-gradient(circle closest-side, #d4d8de 0, #8d949e 60%, #40454d 96%, transparent 100%)";
+      else b.style.backgroundImage = `url(bolas/${id}.png)`;
+      b.onclick = () => { save.settings.ball = id; persist(); lookChanged(); };
+      bl.appendChild(b);
+    }
+  }
+  function lookChanged() {
+    renderLooks(); preloadLook();
+    if (state.L && !$("game").hidden) layout();
+  }
+  preloadLook();
+
   document.querySelectorAll(".seg").forEach((seg) => {
     seg.addEventListener("click", (e) => {
       const b = e.target.closest("button"); if (!b) return;
@@ -501,6 +570,78 @@
   function unitTransform(c) { const k = scale * dpr; c.setTransform(k, 0, 0, k, MX * k, MY * k); }
 
   function drawBoard(L) {
+    const t = curTheme();
+    if (t.id !== "classico") {
+      const fl = img(`temas/${t.id}/chao.jpg`), wl = img(`temas/${t.id}/parede.jpg`);
+      if (fl && wl) return drawThemed(L, t, fl, wl);
+    }
+    return drawClassic(L);
+  }
+
+  // tabuleiro com texturas: chão e paredes repetidos, paredes com a face da frente aparecendo (dá altura)
+  function drawThemed(L, t, fl, wl) {
+    const off = document.createElement("canvas"); off.width = canvas.width; off.height = canvas.height;
+    const c = off.getContext("2d"), k = scale * dpr;
+    c.imageSmoothingQuality = "high";
+    const pat = (im, cells) => {
+      const p = c.createPattern(im, "repeat");
+      p.setTransform(new DOMMatrix().scaleSelf(cells / im.width));
+      return p;
+    };
+    const floor = pat(fl, t.tile), wall = pat(wl, t.wtile);
+    unitTransform(c);
+    const W = L.cols + MX * 2, H = L.rows + MY * 2;
+    // chão
+    c.fillStyle = floor; c.fillRect(-MX, -MY, W, H);
+    // moldura (borda elevada, da mesma matéria das paredes) com sombra caindo para dentro
+    const inset = 0.02;
+    c.save();
+    c.beginPath(); c.rect(-MX, -MY, W, H); c.rect(-inset, -inset, L.cols + inset * 2, L.rows + inset * 2);
+    c.shadowColor = t.shadow; c.shadowBlur = 0.16 * k; c.shadowOffsetX = 0.05 * k; c.shadowOffsetY = 0.08 * k;
+    c.fillStyle = wall; c.fill("evenodd");
+    c.restore();
+    c.beginPath(); c.rect(-MX, -MY, W, H); c.rect(-inset, -inset, L.cols + inset * 2, L.rows + inset * 2);
+    c.fillStyle = t.frame; c.fill("evenodd");
+    c.strokeStyle = t.edge; c.lineWidth = 0.03;
+    c.strokeRect(-MX + 0.015, -MY + 0.015, W - 0.03, H - 0.03);
+    c.strokeStyle = t.rimD; c.lineWidth = 0.025;
+    c.strokeRect(-inset, -inset, L.cols + inset * 2, L.rows + inset * 2);
+
+    if (L.guide) {
+      c.strokeStyle = "rgba(20, 12, 4, .5)"; c.lineWidth = 0.05; c.lineJoin = "round"; c.lineCap = "round";
+      c.beginPath(); L.guide.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke();
+    }
+    c.strokeStyle = "rgba(255, 255, 255, .45)"; c.lineWidth = 0.03; c.setLineDash([0.06, 0.05]);
+    c.beginPath(); c.arc(L.start.x, L.start.y, 0.24, 0, Math.PI * 2); c.stroke(); c.setLineDash([]);
+
+    // buracos
+    const hole = (x, y, R) => {
+      const hg = c.createRadialGradient(x - R * 0.15, y - R * 0.2, R * 0.1, x, y, R);
+      hg.addColorStop(0, t.hole[0]); hg.addColorStop(0.7, t.hole[1]); hg.addColorStop(1, t.hole[2]);
+      c.fillStyle = hg; c.beginPath(); c.arc(x, y, R, 0, Math.PI * 2); c.fill();
+      c.lineWidth = 0.03;
+      c.strokeStyle = t.rimL; c.beginPath(); c.arc(x, y, R, Math.PI * 0.1, Math.PI * 0.9); c.stroke();
+      c.strokeStyle = t.rimD; c.beginPath(); c.arc(x, y, R, Math.PI * 1.1, Math.PI * 1.9); c.stroke();
+    };
+    L.holes.forEach((o) => hole(o.x, o.y, o.R));
+    hole(L.goal.x, L.goal.y, L.goal.R);
+
+    // paredes: sombra, face da frente (mais escura) e o topo com a textura
+    const D = 0.06;
+    const each = (f) => L.rects.forEach((w) => f(w.x0, w.y0, w.x1 - w.x0, w.y1 - w.y0));
+    c.save();
+    c.shadowColor = t.shadow; c.shadowBlur = 0.14 * k; c.shadowOffsetX = 0.05 * k; c.shadowOffsetY = 0.09 * k;
+    c.fillStyle = t.side; each((x, y, w, h) => c.fillRect(x, y, w, h + D));
+    c.restore();
+    c.fillStyle = t.side; each((x, y, w, h) => c.fillRect(x, y, w, h + D));
+    c.fillStyle = "rgba(0, 0, 0, .18)"; each((x, y, w, h) => c.fillRect(x, y + h + D * 0.55, w, D * 0.45));
+    c.fillStyle = wall; each((x, y, w, h) => c.fillRect(x, y, w, h));
+    c.fillStyle = t.edge; each((x, y, w, h) => c.fillRect(x, y, w, Math.min(0.025, h)));
+    c.fillStyle = "rgba(0, 0, 0, .12)"; each((x, y, w, h) => c.fillRect(x + w - 0.02, y, 0.02, h));
+    return off;
+  }
+
+  function drawClassic(L) {
     const off = document.createElement("canvas"); off.width = canvas.width; off.height = canvas.height;
     const c = off.getContext("2d"), k = scale * dpr;
     // madeira com veios
@@ -611,12 +752,37 @@
     ctx.globalAlpha = fade;
     ctx.fillStyle = "rgba(30, 12, 2, .35)";
     ctx.beginPath(); ctx.ellipse(x + r * 0.3, y + r * 0.4, r * 1.05, r * 0.9, 0, 0, Math.PI * 2); ctx.fill();
-    const bg = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.05, x, y, r);
-    bg.addColorStop(0, "#ffffff"); bg.addColorStop(0.25, "#e4e8ee"); bg.addColorStop(0.7, "#8d949e"); bg.addColorStop(1, "#40454d");
-    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
-    // reflexo da madeira embaixo
-    ctx.fillStyle = "rgba(220, 160, 90, .28)";
-    ctx.beginPath(); ctx.arc(x + r * 0.2, y + r * 0.45, r * 0.45, 0, Math.PI * 2); ctx.fill();
+    const bk = curBall(), sprite = bk === "classica" ? null : img(`bolas/${bk}.png`);
+    if (sprite) {
+      if (bk === "cristal") {
+        // lente: o chão logo abaixo aparece ampliado dentro da bolinha
+        const k = scale * dpr, px = (x + MX) * k, py = (y + MY) * k, m = 1.7;
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.beginPath(); ctx.arc(px, py, r * k, 0, Math.PI * 2); ctx.clip();
+        ctx.translate(px, py); ctx.scale(m, m); ctx.translate(-px, -py);
+        ctx.drawImage(boardImg, 0, 0);
+        ctx.restore();
+        unitTransform(ctx);
+        const lg = ctx.createRadialGradient(x, y, r * 0.5, x, y, r);
+        lg.addColorStop(0, "rgba(255, 255, 255, 0)"); lg.addColorStop(0.8, "rgba(230, 245, 255, .12)"); lg.addColorStop(1, "rgba(240, 250, 255, .5)");
+        ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "rgba(0, 0, 0, .35)"; ctx.lineWidth = r * 0.06;
+        ctx.beginPath(); ctx.arc(x, y, r * 0.97, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+      if (bk === "cristal") {   // brilho forte para a bolinha transparente não sumir
+        const hg = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, 0, x - r * 0.38, y - r * 0.42, r * 0.45);
+        hg.addColorStop(0, "rgba(255, 255, 255, .95)"); hg.addColorStop(1, "rgba(255, 255, 255, 0)");
+        ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      }
+    } else {
+      const bg = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.05, x, y, r);
+      bg.addColorStop(0, "#ffffff"); bg.addColorStop(0.25, "#e4e8ee"); bg.addColorStop(0.7, "#8d949e"); bg.addColorStop(1, "#40454d");
+      ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      // reflexo do chão embaixo
+      ctx.fillStyle = curTheme().glow || "rgba(220, 160, 90, .28)";
+      ctx.beginPath(); ctx.arc(x + r * 0.2, y + r * 0.45, r * 0.45, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.globalAlpha = 1;
 
     // inclinação visível do tabuleiro (só no dedo/teclado; com o sensor o próprio celular já inclina)
