@@ -133,8 +133,8 @@
         o[p + 3] = A[p + 3];
       } else R.H[p >> 2] = T[t] / 255;   // prata: guarda a altura dos amassados para o segundo passo
     }
-    if (!wood) { // amassados entortam o reflexo: pega o reflexo parado deslocado pela inclinação do amassado
-      const H = R.H, K = D * 0.09;
+    if (!wood) { // amassados entortam o reflexo: pega o reflexo deslocado pela inclinação do amassado
+      const H = R.H, K = D * 0.09, M = metalBase("prata", D, x, y) || A;
       for (let i = 0; i < R.idx.length; i++) {
         const p = R.idx[i], q = p >> 2, px = q % D, py = (q / D) | 0;
         const gx = H[q + (px < D - 1 ? 1 : 0)] - H[q - (px > 0 ? 1 : 0)], gy = H[q + (py < D - 1 ? D : 0)] - H[q - (py > 0 ? D : 0)];
@@ -142,12 +142,115 @@
         sx = sx < 0 ? 0 : sx >= D ? D - 1 : sx; sy = sy < 0 ? 0 : sy >= D ? D - 1 : sy;
         let s = (sy * D + sx) * 4; if (!A[s + 3]) s = p;
         const k = 0.8 + 0.35 * H[q];
-        o[p] = A[s] * k; o[p + 1] = A[s + 1] * k; o[p + 2] = A[s + 2] * k; o[p + 3] = A[p + 3];
+        o[p] = M[s] * k; o[p + 1] = M[s + 1] * k; o[p + 2] = M[s + 2] * k; o[p + 3] = A[p + 3];
       }
     }
     R.c.putImageData(R.out, 0, 0);
     c2.drawImage(R.cv, x - r, y - r, r * 2, r * 2);
     return true;
+  }
+
+  // ---------- reflexos de verdade (cromo, grafite, prata e o brilho do cristal) ----------
+  // vista de cima: o centro da bolinha reflete o teto (render do Blender), a borda reflete o que está em volta.
+  // Para cada ponto, segue o raio refletido pelo tabuleiro: bateu numa parede, mostra a parede; chegou ao chão, mostra o chão.
+  const WALL_H = 0.3, RSTEP = 0.05, RMAX = 2.5, RS = 12;   // altura das paredes, passo e alcance do raio (casas), px por casa
+  const METAL = { cromo: [0.9, 0.92, 0.95], grafite: [0.34, 0.36, 0.4], prata: [0.86, 0.86, 0.87] };
+  let reflSrc = null;   // tabuleiro em baixa resolução + máscara das paredes (refeito a cada layout)
+  function reflSource() {
+    if (reflSrc) return reflSrc;
+    const L = state.L; if (!L || !boardImg) return null;
+    const W = Math.ceil((L.cols + MX * 2) * RS), H = Math.ceil((L.rows + MY * 2) * RS);
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    const c = cv.getContext("2d"); c.imageSmoothingQuality = "high"; c.drawImage(boardImg, 0, 0, W, H);
+    const px = c.getImageData(0, 0, W, H).data, mask = new Uint8Array(W * H);
+    const mark = (x0, y0, x1, y1) => {
+      for (let y = Math.max(0, Math.floor((y0 + MY) * RS)); y < Math.min(H, Math.ceil((y1 + MY) * RS)); y++)
+        for (let x = Math.max(0, Math.floor((x0 + MX) * RS)); x < Math.min(W, Math.ceil((x1 + MX) * RS)); x++) mask[y * W + x] = 1;
+    };
+    L.rects.forEach((w) => mark(w.x0, w.y0, w.x1, w.y1));
+    mark(-MX, -MY, L.cols + MX, 0); mark(-MX, L.rows, L.cols + MX, L.rows + MY); mark(-MX, 0, 0, L.rows); mark(L.cols, 0, L.cols + MX, L.rows); // moldura
+    return (reflSrc = { W, H, px, mask });
+  }
+  const reflGeo = {};
+  function reflGeom(D, R0) { // direção do raio refletido em cada pixel (não muda: a câmera é fixa)
+    const key = D + ":" + R0;
+    if (reflGeo[key]) return reflGeo[key];
+    const idx = [], ux = [], uy = [], sl = [], h0 = [], sx = [], sy = [], fr = [];
+    for (let py = 0; py < D; py++) for (let px = 0; px < D; px++) {
+      const fx = (px + 0.5) / D * 2 - 1, fy = (py + 0.5) / D * 2 - 1, q = 1 - fx * fx - fy * fy;
+      if (q < -0.06) continue;
+      const nz = -Math.sqrt(Math.max(0, q)), rx = -2 * nz * fx, ry = -2 * nz * fy, rz = 1 - 2 * nz * nz, rxy = Math.hypot(rx, ry);
+      idx.push((py * D + px) * 4);
+      ux.push(rxy > 1e-4 ? rx / rxy : 0); uy.push(rxy > 1e-4 ? ry / rxy : 0);
+      sl.push(rxy > 1e-4 ? rz / rxy : -1e9);   // quanto o raio desce por casa andada (negativo = sobe)
+      h0.push(R0 * (1 - nz)); sx.push(R0 * fx); sy.push(R0 * fy);
+      fr.push(0.04 + 0.96 * Math.pow(1 + nz, 5));   // Fresnel (vidro reflete mais na borda)
+    }
+    const F = (a) => Float32Array.from(a);
+    return (reflGeo[key] = { idx: Int32Array.from(idx), ux: F(ux), uy: F(uy), sl: F(sl), h0: F(h0), sx: F(sx), sy: F(sy), fr: F(fr) });
+  }
+  // segue o raio do pixel i da bolinha em (x, y): -1 = céu/teto; senão índice no tabuleiro * 2 (+1 se bateu em parede)
+  function trace(G, i, x, y, S) {
+    const sl = G.sl[i], h0 = G.h0[i];
+    if (sl < 0 && h0 > WALL_H) return -1;
+    const ux = G.ux[i], uy = G.uy[i], bx = x + G.sx[i] + MX, by = y + G.sy[i] + MY;
+    const dFloor = sl > 0 ? h0 / sl : Infinity, end = Math.min(dFloor, RMAX);
+    for (let d = RSTEP * 0.5; d < end; d += RSTEP) {
+      const h = h0 - sl * d; if (h > WALL_H) return -1;   // já passou por cima das paredes
+      const X = ((bx + ux * d) * RS) | 0, Y = ((by + uy * d) * RS) | 0;
+      if (X < 0 || Y < 0 || X >= S.W || Y >= S.H) return -1;
+      const k = Y * S.W + X; if (S.mask[k]) return k * 2 + 1;
+    }
+    if (dFloor > RMAX) return sl > 0 ? -2 : -1;   // longe demais: horizonte
+    const X = Math.min(S.W - 1, Math.max(0, ((bx + ux * dFloor) * RS) | 0)), Y = Math.min(S.H - 1, Math.max(0, ((by + uy * dFloor) * RS) | 0));
+    return (Y * S.W + X) * 2;
+  }
+  const reflBuf = {};
+  // aparência base de uma bolinha de metal: teto do render + o tabuleiro refletido em volta
+  function metalBase(id, D, x, y) {
+    const S = reflSource(), skyIm = img(id === "prata" ? "bolas/prata-liso.png" : `bolas/${id}.png`);
+    if (!S || !skyIm || state.anim) return null;
+    const A = pixels(skyIm, D, D), G = reflGeom(D, state.L.ballR), t = METAL[id];
+    const out = reflBuf[id + D] || (reflBuf[id + D] = new Uint8ClampedArray(D * D * 4));
+    for (let i = 0; i < G.idx.length; i++) {
+      const p = G.idx[i], h = trace(G, i, x, y, S);
+      if (h === -1) { out[p] = A[p]; out[p + 1] = A[p + 1]; out[p + 2] = A[p + 2]; }
+      else if (h === -2) { out[p] = A[p] * 0.6; out[p + 1] = A[p + 1] * 0.6; out[p + 2] = A[p + 2] * 0.6; }
+      else {
+        const k = (h >> 1) * 4, w = h & 1 ? 0.7 : 1;   // parede: a face lateral é mais escura que o topo
+        out[p] = S.px[k] * t[0] * w; out[p + 1] = S.px[k + 1] * t[1] * w; out[p + 2] = S.px[k + 2] * t[2] * w;
+      }
+      out[p + 3] = A[p + 3];
+    }
+    return out;
+  }
+  const ballCv = {};
+  function ballCanvas(key, D) {
+    let b = ballCv[key];
+    if (!b || b.D !== D) { const cv = document.createElement("canvas"); cv.width = cv.height = D; const c = cv.getContext("2d"); b = ballCv[key] = { D, cv, c, im: c.createImageData(D, D) }; }
+    return b;
+  }
+  function drawMetal(c2, id, x, y, r) {
+    const D = Math.max(8, Math.min(320, Math.round(2 * r * scale * dpr)));
+    const base = metalBase(id, D, x, y); if (!base) return false;
+    const b = ballCanvas(id, D); b.im.data.set(base); b.c.putImageData(b.im, 0, 0);
+    c2.drawImage(b.cv, x - r, y - r, r * 2, r * 2);
+    return true;
+  }
+  // cristal: reflexo do que está em volta, forte só na borda (Fresnel), por cima da lente
+  function drawGlassRefl(c2, x, y, r) {
+    const S = reflSource(); if (!S || state.anim) return;
+    const D = Math.max(8, Math.min(320, Math.round(2 * r * scale * dpr))), G = reflGeom(D, state.L.ballR);
+    const b = ballCanvas("vidro", D), o = b.im.data; o.fill(0);
+    for (let i = 0; i < G.idx.length; i++) {
+      const p = G.idx[i], h = trace(G, i, x, y, S);
+      if (h < 0) continue;
+      const k = (h >> 1) * 4, w = h & 1 ? 0.75 : 1;
+      o[p] = S.px[k] * w; o[p + 1] = S.px[k + 1] * w; o[p + 2] = S.px[k + 2] * w; o[p + 3] = 255 * Math.min(0.85, G.fr[i] * 1.6);
+    }
+    b.c.putImageData(b.im, 0, 0);
+    c2.save(); c2.beginPath(); c2.arc(x, y, r, 0, Math.PI * 2); c2.clip();
+    c2.drawImage(b.cv, x - r, y - r, r * 2, r * 2); c2.restore();
   }
 
   function curTheme() { const id = THEMES[save.settings.theme] ? save.settings.theme : "classico"; return Object.assign({ id }, THEMES[id]); }
@@ -658,6 +761,7 @@
     canvas.style.width = W * scale + "px"; canvas.style.height = H * scale + "px";
     canvas.width = Math.round(W * scale * dpr); canvas.height = Math.round(H * scale * dpr);
     boardImg = drawBoard(L);
+    reflSrc = null;
   }
   addEventListener("resize", () => { if (!$("game").hidden) layout(); });
   // muda a orientação: o sensor muda de eixo, então nivela de novo
@@ -865,7 +969,9 @@
         ctx.strokeStyle = "rgba(0, 0, 0, .35)"; ctx.lineWidth = r * 0.06;
         ctx.beginPath(); ctx.arc(x, y, r * 0.97, 0, Math.PI * 2); ctx.stroke();
       }
-      if (!(ROLL[bk] && drawRolling(ctx, bk, x, y, r))) ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+      if (bk === "cristal") drawGlassRefl(ctx, x, y, r);
+      if (!(ROLL[bk] && drawRolling(ctx, bk, x, y, r)) && !(METAL[bk] && drawMetal(ctx, bk, x, y, r)))
+        ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
       if (bk === "cristal") {   // brilho forte para a bolinha transparente não sumir
         const hg = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, 0, x - r * 0.38, y - r * 0.42, r * 0.45);
         hg.addColorStop(0, "rgba(255, 255, 255, .95)"); hg.addColorStop(1, "rgba(255, 255, 255, 0)");
