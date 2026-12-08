@@ -355,7 +355,7 @@
     }
   }
   function lookChanged() {
-    renderLooks(); preloadLook();
+    renderLooks(); preloadLook(); audio.retune();
     if (state.L && !$("game").hidden) layout();
   }
   preloadLook();
@@ -369,26 +369,46 @@
     });
   });
 
-  // ---------- sons (sintetizados, sem arquivos) ----------
+  // ---------- sons ----------
+  // material de cada bolinha e de cada tabuleiro (chão, parede): o som muda com a combinação escolhida
+  const BALL_MAT = { classica: "metal", cromo: "metal", grafite: "metal", prata: "metal", madeira: "madeira", cristal: "vidro" };
+  const THEME_MAT = { classico: ["madeira", "madeira"], bordo: ["madeira", "madeira"], papelao: ["papelao", "papelao"], jardim: ["cascalho", "sebe"], pedra: ["pedra", "pedra"] };
+  function soundSet() {
+    const b = BALL_MAT[curBall()] || "metal", [chao, parede] = THEME_MAT[curTheme().id] || THEME_MAT.classico;
+    // metal na madeira tem gravações separadas por velocidade e força; os outros têm uma de cada, variada no tom
+    const roll = b + "-" + chao === "metal-madeira" ? ["rolar-lento", "rolar-medio", "rolar-rapido"] : Array(3).fill("rolar-" + b + "-" + chao);
+    const hit = b + "-" + parede === "metal-madeira" ? ["batida-fraca", "batida-media", "batida-forte"] : Array(3).fill("bater-" + b + "-" + parede);
+    return { key: roll[0] + hit[0], files: roll.concat(hit), single: roll[0] === roll[1] };
+  }
   const audio = (() => {
     let ctx = null, rollGain = null, rollFilter = null;
     // sons gravados (bola de metal em madeira, CC0): 3 loops de rolamento por faixa de velocidade e 3 batidas por força
-    let rec = null; // { loops: [lento, médio, rápido] como {src, gain}, hits: [fraca, média, forte] }
+    let rec = null; // { loops: [lento, médio, rápido] como {src, gain, rate}, hits: [fraca, média, forte], hitRate }
+    let recKey = null;
     const ROLL_SPEEDS = [0.8, 2.6, 5]; // velocidade (casas/s) em que cada loop toca sozinho
+    const bufCache = {};
+    const getBuf = (n) => bufCache[n] || (bufCache[n] = fetch("sons/" + n + ".wav").then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => ctx.decodeAudioData(b, ok, no))));
     function loadSamples() {
-      const names = ["rolar-lento", "rolar-medio", "rolar-rapido", "batida-fraca", "batida-media", "batida-forte"];
-      Promise.all(names.map((n) => fetch("sons/" + n + ".wav").then((r) => r.arrayBuffer()).then((b) => new Promise((ok, no) => ctx.decodeAudioData(b, ok, no)))))
+      const set = soundSet();
+      if (set.key === recKey) return;
+      recKey = set.key;
+      Promise.all(set.files.map(getBuf))
         .then((bufs) => {
-          const loops = bufs.slice(0, 3).map((buf) => {
+          if (recKey !== set.key) return; // trocou de novo enquanto carregava
+          if (rec) rec.loops.forEach((l) => { l.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.05); l.src.stop(ctx.currentTime + 0.3); });
+          // com uma gravação só, as três faixas usam a mesma, mais grave devagar e mais aguda rápido
+          const rates = set.single ? [0.82, 1, 1.18] : [1, 1, 1];
+          const loops = bufs.slice(0, 3).map((buf, i) => {
             const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+            src.loopStart = 0; src.start(0, Math.random() * buf.duration);
             const gain = ctx.createGain(); gain.gain.value = 0;
-            src.connect(gain).connect(ctx.destination); src.start();
-            return { src, gain };
+            src.connect(gain).connect(ctx.destination);
+            return { src, gain, rate: rates[i] };
           });
-          rec = { loops, hits: bufs.slice(3) };
+          rec = { loops, hits: bufs.slice(3), hitRate: set.single ? [1.1, 1, 0.9] : [1, 1, 1] };
           if (rollGain) rollGain.gain.value = 0; // o gravado substitui o sintetizado
         })
-        .catch(() => { /* sem os arquivos: fica o som sintetizado */ });
+        .catch(() => { recKey = null; /* sem os arquivos: fica o que já estava (ou o sintetizado) */ });
     }
     const on = () => save.settings.sound === "1";
     function unlock() {
@@ -419,7 +439,7 @@
         rec.loops.forEach((l, i) => {
           l.gain.gain.setTargetAtTime(w[i] * fadeIn * boost * 1.5, t, 0.06);
           // dentro de cada faixa, o tom acompanha a velocidade de leve
-          l.src.playbackRate.setTargetAtTime(Math.max(0.85, Math.min(1.2, 0.9 + (speed / S[i] - 1) * 0.15)), t, 0.1);
+          l.src.playbackRate.setTargetAtTime(l.rate * Math.max(0.85, Math.min(1.2, 0.9 + (speed / S[i] - 1) * 0.15)), t, 0.1);
         });
         return;
       }
@@ -440,6 +460,7 @@
     }
     return {
       unlock, roll,
+      retune() { if (ctx) loadSamples(); },
       // "toc" grave de metal na madeira: corpo grave + estalo curto, mais forte quanto mais rápida a batida
       hit(v) {
         // "tranco" grave e curto: o alto-falante faz o celular tremer na mão (no iPhone, site não consegue vibrar de verdade)
@@ -453,7 +474,8 @@
         if (rec && ctx && on()) {
           // batida gravada pela força: fraca, média ou forte
           const i = v < 2 ? 0 : v < 3.5 ? 1 : 2, src = ctx.createBufferSource(), g = ctx.createGain();
-          src.buffer = rec.hits[i]; g.gain.value = Math.min(1.6, 0.6 + v * 0.22);
+          src.buffer = rec.hits[i]; src.playbackRate.value = rec.hitRate[i] * (0.95 + Math.random() * 0.1);
+          g.gain.value = Math.min(1.6, 0.6 + v * 0.22);
           src.connect(g).connect(ctx.destination); src.start();
           return;
         }
