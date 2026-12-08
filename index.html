@@ -134,6 +134,11 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   width: 40px; height: 40px; flex: none; border-radius: 50%; border: 2px solid transparent; background: var(--panel) center / 80% no-repeat;
   font-size: 11px; font-weight: 700; color: var(--ink-soft);
 }
+.balltip {
+  align-self: center; margin-top: -2px; padding: 3px 10px; border-radius: 10px; background: rgba(0,0,0,.6); color: #fff;
+  font-size: 12px; min-height: 1.4em; pointer-events: none; opacity: 0; transform: translateY(-4px); transition: opacity .25s, transform .25s;
+}
+.balltip.show { opacity: 1; transform: none; }
 #toast {
   position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 80px); transform: translateX(-50%);
   background: rgba(0,0,0,.8); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 20;
@@ -231,7 +236,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
       <div class="seg" data-key="fps"><button data-v="30">30</button><button data-v="60">60</button><button data-v="120">120</button></div>
     </div>
     <div class="opt"><span>Tabuleiro</span><div class="looks" id="themeList"></div></div>
-    <div class="opt"><span>Bolinha</span><div class="balls" id="ballList"></div></div>
+    <div class="opt"><span>Bolinha</span><div class="balls" id="ballList"></div><div class="balltip" id="ballTip" aria-live="polite"></div></div>
     <button class="btn primary" id="sClose">Pronto</button>
   </div>
 </div>

@@ -45,6 +45,16 @@
       hole: ["#000", "#0a0a0a", "#2e2c2a"], rimL: "rgba(220, 220, 215, .4)", rimD: "rgba(10, 10, 10, .7)", frame: "rgba(20, 25, 25, .2)", glow: "rgba(150, 150, 150, .3)" },
   };
   const BALLS = { classica: "Clássica", cromo: "Cromo", grafite: "Grafite", prata: "Prata martelada", madeira: "Madeira", cristal: "Cristal" };
+  // material de cada bolinha, para a legenda que aparece ao escolher
+  const BALL_DESC = { classica: "aço", cromo: "metal espelhado", grafite: "metal escuro", prata: "metal martelado", madeira: "madeira", cristal: "vidro" };
+  let ballTipTimer = 0;
+  function showBallTip(id) {
+    const tip = $("ballTip"), real = id === "tema" ? curTheme().ball : id;
+    tip.textContent = (id === "tema" ? "Auto: a do tabuleiro, " + BALLS[real] : BALLS[real]) + " · " + BALL_DESC[real];
+    tip.classList.add("show");
+    clearTimeout(ballTipTimer);
+    ballTipTimer = setTimeout(() => tip.classList.remove("show"), 2200);
+  }
   const images = {};
   function img(src) {
     if (!images[src]) {
@@ -350,7 +360,7 @@
       if (id === "tema") b.textContent = "Auto";
       else if (id === "classica") b.style.backgroundImage = "radial-gradient(circle at 38% 35%, rgba(255,255,255,.95) 0, rgba(255,255,255,0) 22%), radial-gradient(circle closest-side, #d4d8de 0, #8d949e 60%, #40454d 96%, transparent 100%)";
       else b.style.backgroundImage = `url(bolas/${id}.png)`;
-      b.onclick = () => { save.settings.ball = id; persist(); lookChanged(); };
+      b.onclick = () => { save.settings.ball = id; persist(); lookChanged(); showBallTip(id); };
       bl.appendChild(b);
     }
   }
