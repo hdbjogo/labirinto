@@ -153,8 +153,9 @@
   // ---------- reflexos de verdade (cromo, grafite, prata e o brilho do cristal) ----------
   // vista de cima: o centro da bolinha reflete o teto (render do Blender), a borda reflete o que está em volta.
   // Para cada ponto, segue o raio refletido pelo tabuleiro: bateu numa parede, mostra a parede; chegou ao chão, mostra o chão.
-  const WALL_H = 0.3, RSTEP = 0.05, RMAX = 2.5, RS = 12;   // altura das paredes, passo e alcance do raio (casas), px por casa
-  const METAL = { cromo: [0.9, 0.92, 0.95], grafite: [0.34, 0.36, 0.4], prata: [0.86, 0.86, 0.87] };
+  // exagerado de propósito para o reflexo aparecer: paredes mais altas, faixa refletida mais larga, enxerga mais longe
+  const WALL_H = 0.55, RSTEP = 0.06, RMAX = 3.5, RS = 12, BULGE = 1.3, REACH = 1.8;
+  const METAL = { cromo: [0.95, 0.97, 1], grafite: [0.45, 0.47, 0.52], prata: [0.9, 0.9, 0.92] };
   let reflSrc = null;   // tabuleiro em baixa resolução + máscara das paredes (refeito a cada layout)
   function reflSource() {
     if (reflSrc) return reflSrc;
@@ -177,14 +178,17 @@
     if (reflGeo[key]) return reflGeo[key];
     const idx = [], ux = [], uy = [], sl = [], h0 = [], sx = [], sy = [], fr = [];
     for (let py = 0; py < D; py++) for (let px = 0; px < D; px++) {
-      const fx = (px + 0.5) / D * 2 - 1, fy = (py + 0.5) / D * 2 - 1, q = 1 - fx * fx - fy * fy;
-      if (q < -0.06) continue;
+      const fx0 = (px + 0.5) / D * 2 - 1, fy0 = (py + 0.5) / D * 2 - 1;
+      if (fx0 * fx0 + fy0 * fy0 > 1.06) continue;
+      // normal "inchada": o horizonte chega mais perto do centro e mais da bolinha reflete o tabuleiro
+      const fl = Math.hypot(fx0, fy0), fb = Math.min(0.999, fl * BULGE), fx = fl > 1e-6 ? fx0 / fl * fb : 0, fy = fl > 1e-6 ? fy0 / fl * fb : 0;
+      const q = 1 - fx * fx - fy * fy;
       const nz = -Math.sqrt(Math.max(0, q)), rx = -2 * nz * fx, ry = -2 * nz * fy, rz = 1 - 2 * nz * nz, rxy = Math.hypot(rx, ry);
       idx.push((py * D + px) * 4);
-      ux.push(rxy > 1e-4 ? rx / rxy : 0); uy.push(rxy > 1e-4 ? ry / rxy : 0);
+      ux.push(rxy > 1e-4 ? rx / rxy * REACH : 0); uy.push(rxy > 1e-4 ? ry / rxy * REACH : 0);
       sl.push(rxy > 1e-4 ? rz / rxy : -1e9);   // quanto o raio desce por casa andada (negativo = sobe)
       h0.push(R0 * (1 - nz)); sx.push(R0 * fx); sy.push(R0 * fy);
-      fr.push(0.04 + 0.96 * Math.pow(1 + nz, 5));   // Fresnel (vidro reflete mais na borda)
+      fr.push(Math.min(0.9, 0.12 + 2.2 * Math.pow(1 + nz, 3)));   // "Fresnel" reforçado (vidro reflete mais na borda)
     }
     const F = (a) => Float32Array.from(a);
     return (reflGeo[key] = { idx: Int32Array.from(idx), ux: F(ux), uy: F(uy), sl: F(sl), h0: F(h0), sx: F(sx), sy: F(sy), fr: F(fr) });
@@ -217,8 +221,9 @@
       if (h === -1) { out[p] = A[p]; out[p + 1] = A[p + 1]; out[p + 2] = A[p + 2]; }
       else if (h === -2) { out[p] = A[p] * 0.6; out[p + 1] = A[p + 1] * 0.6; out[p + 2] = A[p + 2] * 0.6; }
       else {
-        const k = (h >> 1) * 4, w = h & 1 ? 0.7 : 1;   // parede: a face lateral é mais escura que o topo
-        out[p] = S.px[k] * t[0] * w; out[p + 1] = S.px[k + 1] * t[1] * w; out[p + 2] = S.px[k + 2] * t[2] * w;
+        const k = (h >> 1) * 4, w = h & 1 ? 0.8 : 1;   // parede: a face lateral um pouco mais escura que o topo
+        // mais contraste para o reflexo aparecer
+        out[p] = (S.px[k] * 1.3 - 30) * t[0] * w; out[p + 1] = (S.px[k + 1] * 1.3 - 30) * t[1] * w; out[p + 2] = (S.px[k + 2] * 1.3 - 30) * t[2] * w;
       }
       out[p + 3] = A[p + 3];
     }
@@ -246,7 +251,7 @@
       const p = G.idx[i], h = trace(G, i, x, y, S);
       if (h < 0) continue;
       const k = (h >> 1) * 4, w = h & 1 ? 0.75 : 1;
-      o[p] = S.px[k] * w; o[p + 1] = S.px[k + 1] * w; o[p + 2] = S.px[k + 2] * w; o[p + 3] = 255 * Math.min(0.85, G.fr[i] * 1.6);
+      o[p] = S.px[k] * w; o[p + 1] = S.px[k + 1] * w; o[p + 2] = S.px[k + 2] * w; o[p + 3] = 255 * G.fr[i];
     }
     b.c.putImageData(b.im, 0, 0);
     c2.save(); c2.beginPath(); c2.arc(x, y, r, 0, Math.PI * 2); c2.clip();
