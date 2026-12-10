@@ -139,6 +139,21 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   font-size: 12px; min-height: 1.4em; pointer-events: none; opacity: 0; transform: translateY(-4px); transition: opacity .25s, transform .25s;
 }
 .balltip.show { opacity: 1; transform: none; }
+.rank table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.rank th { color: var(--muted); font-weight: 600; text-align: left; padding: 4px 3px; border-bottom: 1px solid var(--line); }
+.rank td { padding: 5px 3px; border-bottom: 1px solid var(--line); color: var(--ink-soft); }
+.rank td:nth-child(2) { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank td:nth-child(3) { color: var(--ink); font-weight: 700; }
+.rank tr.me td { color: var(--accent); }
+.rank .empty { text-align: center; color: var(--muted); }
+.pick { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.pick button { min-height: 34px; border-radius: 10px; background: var(--panel); font-weight: 600; font-size: 14px; color: var(--ink-soft); }
+.pick button.on { background: var(--accent); color: var(--accent-ink); }
+.txtin {
+  width: 100%; min-height: 42px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel);
+  color: var(--ink); font: inherit; padding: 0 12px; -webkit-user-select: text; user-select: text; touch-action: manipulation;
+}
+.sub { text-align: center; color: var(--muted); font-size: 13px; margin-top: -6px; }
 #toast {
   position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 80px); transform: translateX(-50%);
   background: rgba(0,0,0,.8); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 20;
@@ -156,6 +171,9 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
       <h1>Labirinto do Ik</h1>
       <p>Incline o tabuleiro e leve a bolinha até a chegada ★</p>
     </div>
+    <div class="opt"><span>Modo de jogo</span>
+      <div class="seg" data-key="mode"><button data-v="classico">Clássico</button><button data-v="maluco">🌀 Buraco maluco</button></div>
+    </div>
     <div id="diffs" style="display:flex;flex-direction:column;gap:10px"></div>
     <div class="row">
       <button class="btn" id="btnHelp">Como jogar</button>
@@ -168,6 +186,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   <div class="top">
     <button class="icon-btn" id="phBack" aria-label="Voltar">‹</button>
     <h2 id="phTitle"></h2>
+    <button class="icon-btn" id="phRank" aria-label="Recordes">🏆</button>
   </div>
   <p id="phDesc" style="margin:6px 2px 0;color:var(--muted);font-size:14px"></p>
   <div class="grid" id="phGrid"></div>
@@ -177,7 +196,8 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   <div class="hud">
     <button class="icon-btn" id="gBack" aria-label="Pausar">❚❚</button>
     <div class="name" id="gName"></div>
-    <div class="stat" id="gFalls">● 0</div>
+    <div class="stat" id="gFalls" title="Quedas">● 0</div>
+    <div class="stat" id="gHits" title="Batidas na parede">✦ 0</div>
     <div class="stat" id="gTime">0:00.0</div>
     <button class="icon-btn" id="gFocus" aria-label="Só o tabuleiro (tela cheia)">⛶</button>
   </div>
@@ -196,12 +216,25 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
     <h3>Fase concluída!</h3>
     <div class="stats">
       <div><small>Tempo</small><b id="wTime"></b></div>
-      <div><small>Quedas</small><b id="wFalls"></b></div>
+      <div><small>Pontos</small><b id="wPts"></b></div>
+      <div><small>Batidas ✦</small><b id="wHits"></b></div>
+      <div><small>Quedas ●</small><b id="wFalls"></b></div>
     </div>
     <div class="newrec" id="wRec"></div>
+    <div class="rank" id="wRank"></div>
     <button class="btn primary" id="wNext">Próxima fase</button>
     <button class="btn" id="wAgain">Jogar de novo</button>
     <button class="btn" id="wList">Escolher fase</button>
+  </div>
+</div>
+
+<div class="overlay" id="ovRank" hidden>
+  <div class="sheet">
+    <h3 id="rTitle">Recordes</h3>
+    <div class="sub" id="rMode"></div>
+    <div class="pick" id="rPhases"></div>
+    <div class="rank" id="rTable"></div>
+    <button class="btn primary" id="rClose">Fechar</button>
   </div>
 </div>
 
@@ -218,6 +251,9 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 <div class="overlay" id="ovSettings" hidden>
   <div class="sheet">
     <h3>Ajustes</h3>
+    <div class="opt"><span>Seu nome nos recordes</span>
+      <input class="txtin" id="sName" type="text" maxlength="16" placeholder="Jogador" autocomplete="nickname" enterkeyhint="done">
+    </div>
     <div class="opt"><span>Controle</span>
       <div class="seg" data-key="control">
         <button data-v="tilt">Inclinar o celular</button><button data-v="drag">Arrastar o dedo</button>
@@ -249,6 +285,8 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
       <li>Leve a bolinha até o <b>buraco dourado ★</b> sem cair nos buracos escuros.</li>
       <li>Perto da borda, os buracos <b>puxam</b> a bolinha. Passe com calma.</li>
       <li>Se cair num buraco, a bolinha <b>volta ao começo</b>.</li>
+      <li><b>Pontos:</b> chegar rápido dá mais pontos; cada <b>batida na parede ✦</b> tira 10 e cada <b>queda ●</b> tira 100. Os 10 melhores de cada fase ficam no 🏆 da tela de fases.</li>
+      <li><b>🌀 Buraco maluco:</b> quem cai num buraco sai <b>arremessado por outro buraco qualquer</b>, para um lado qualquer. Os recordes desse modo são separados.</li>
       <li>Toque em <b>Nivelar</b> para usar como "reto" o jeito que você está segurando o celular.</li>
       <li>Se o controle por inclinação não funcionar, troque para <b>Arrastar o dedo</b> nos Ajustes: aí o tabuleiro inclina para o lado em que você arrasta.</li>
     </ul>

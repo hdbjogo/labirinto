@@ -1,7 +1,7 @@
 // Labirinto do Ik: telas, controles (inclinação / dedo / teclado), física da bolinha, desenho e sons.
 (function () {
   "use strict";
-  const { DIFFS, PHASES, getLevel, wallsNear } = window.Levels;
+  const { DIFFS, PHASES, getLevel, wallsNear, distToRect } = window.Levels;
   const DIFF_COLORS = ["#7ad37a", "#ffc94a", "#ff8a3d", "#ff4f6a"];
   const $ = (id) => document.getElementById(id);
 
@@ -17,6 +17,20 @@
   const MARGIN = 0.42;     // moldura de madeira mínima em volta do labirinto (cresce para encher a tela)
   let MX = MARGIN, MY = MARGIN; // moldura real dos lados e de cima/baixo
 
+  // ---------- pontuação ----------
+  // 1000 pontos chegando no "tempo de referência" da fase (0,5 s por casa do caminho), até 2000 se for bem mais rápido;
+  // cada batida na parede tira 10 e cada queda tira 100. Nunca fica negativo.
+  const PAR_CELL = 0.5, HIT_PTS = 10, FALL_PTS = 100, TOP = 10;
+  const MODES = { classico: "Clássico", maluco: "Buraco maluco" };
+  function score(L, t, hits, falls) {
+    const par = L.pathLen * PAR_CELL;
+    const base = Math.round(1000 * Math.min(2, par / Math.max(t, 0.1)));
+    return Math.max(0, base - hits * HIT_PTS - falls * FALL_PTS);
+  }
+  const curMode = () => (MODES[save.settings.mode] ? save.settings.mode : "classico");
+  const scoreKey = (di, pi, mode) => (mode || curMode()) + ":" + di + "-" + pi;
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   // ---------- dados salvos ----------
   const KEY = "labirinto-ik-v1";
   const isTouch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
@@ -25,9 +39,13 @@
     try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* sem armazenamento */ }
     s = s || {};
     s.unlocked = s.unlocked || [1, 1, 1, 1];
-    if (s.levels !== 2) { s.best = {}; s.unlocked = [1, 1, 1, 1]; s.levels = 2; } // fases refeitas: recordes antigos não valem
+    if (s.levels !== 3) { // fases refeitas: recordes antigos não valem (o que já foi liberado continua liberado)
+      if (s.levels !== 2) s.unlocked = [1, 1, 1, 1];
+      s.best = {}; s.scores = {}; s.levels = 3;
+    }
     s.best = s.best || {};
-    s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1", fps: "60", theme: "classico", ball: "tema" }, s.settings || {});
+    s.scores = s.scores || {}; // "modo:nível-fase" -> 10 melhores { p, t, hits, falls, name, d }
+    s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1", fps: "60", theme: "classico", ball: "tema", mode: "classico", name: "" }, s.settings || {});
     return s;
   })();
 
@@ -310,13 +328,14 @@
   function openPhases(di) {
     curDi = di;
     $("phTitle").textContent = DIFFS[di].name;
-    $("phDesc").textContent = DIFFS[di].desc;
+    $("phDesc").textContent = DIFFS[di].desc + (curMode() === "maluco" ? " · Modo Buraco maluco" : "");
     const g = $("phGrid"); g.innerHTML = "";
     for (let pi = 0; pi < PHASES; pi++) {
       const best = save.best[di + "-" + pi], locked = pi >= save.unlocked[di];
+      const top = (save.scores[scoreKey(di, pi)] || [])[0];
       const b = document.createElement("button");
       b.className = "ph" + (best ? " done" : "") + (locked ? " locked" : "");
-      b.innerHTML = `<b>${locked ? "🔒" : pi + 1}</b><small>${best ? fmt(best.t) : locked ? "" : "nova"}</small>`;
+      b.innerHTML = `<b>${locked ? "🔒" : pi + 1}</b><small>${top ? top.p + " pts" : best ? fmt(best.t) : locked ? "" : "nova"}</small>`;
       b.onclick = () => {
         if (locked) { toast("Termine a fase " + pi + " para liberar esta"); return; }
         startPhase(di, pi);
@@ -374,6 +393,7 @@
     seg.addEventListener("click", (e) => {
       const b = e.target.closest("button"); if (!b) return;
       save.settings[seg.dataset.key] = b.dataset.v; persist(); syncSettingsUI();
+      if (seg.dataset.key === "mode") renderMenu();
       if (seg.dataset.key === "control" && b.dataset.v === "tilt") enableGyro(true);
       updateHint();
     });
@@ -495,6 +515,7 @@
       },
       fall() { tone(420, 0.35, "sine", 0.35, 70); tone(90, 0.25, "triangle", 0.4, 50, 0.3); },
       ping() { tone(1046, 0.18, "sine", 0.18); tone(1568, 0.22, "sine", 0.12, null, 0.07); },
+      spit() { tone(80, 0.15, "triangle", 0.45, 380); tone(300, 0.22, "sine", 0.25, 1100, 0.05); },
       win() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.3, "triangle", 0.22, null, i * 0.1)); },
     };
   })();
@@ -648,7 +669,7 @@
   // ---------- estado do jogo ----------
   const state = {
     mode: "idle", L: null, ball: { x: 0, y: 0, vx: 0, vy: 0 }, time: 0, started: false, falls: 0,
-    cp: 0, anim: null, freeze: 0, hitCool: 0,
+    cp: 0, anim: null, freeze: 0, hitCool: 0, hits: 0, hitCount: 0, calm: 0,
   };
   let wakeLock = null;
   function keepAwake(on) {
@@ -663,7 +684,7 @@
     if (save.settings.control === "tilt") enableGyro(true);
     curDi = di; curPi = pi;
     state.L = getLevel(di, pi);
-    $("gName").textContent = DIFFS[di].name + " · Fase " + (pi + 1);
+    $("gName").textContent = (curMode() === "maluco" ? "🌀 " : "") + DIFFS[di].name + " · Fase " + (pi + 1);
     $("gName").style.color = DIFF_COLORS[di];
     show("game");
     layout();
@@ -674,13 +695,14 @@
   function resetPhase() {
     const L = state.L;
     Object.assign(state.ball, { x: L.start.x, y: L.start.y, vx: 0, vy: 0 });
-    state.time = 0; state.started = false; state.falls = 0; state.cp = 0; state.anim = null; state.freeze = 0.3;
+    state.time = 0; state.started = false; state.falls = 0; state.hits = 0; state.hitCount = 0; state.calm = 0;
+    state.cp = 0; state.anim = null; state.freeze = 0.3;
     state.mode = "play";
     calibrate();
     updateHud();
     overlay("ovWin", false); overlay("ovPause", false);
   }
-  function updateHud() { $("gFalls").textContent = "● " + state.falls; $("gTime").textContent = fmt(state.time); }
+  function updateHud() { $("gFalls").textContent = "● " + state.falls; $("gHits").textContent = "✦ " + state.hits; $("gTime").textContent = fmt(state.time); }
   function pause() {
     if (state.mode !== "play") return;
     state.mode = "paused"; audio.roll(0); overlay("ovPause", true);
@@ -741,18 +763,44 @@
       for (const c of L.checkpoints) if (c.n > state.cp && Math.hypot(b.x - c.x, b.y - c.y) < 0.35) { state.cp = c.n; audio.ping(); }
     }
     if (!state.started && Math.hypot(b.x - L.start.x, b.y - L.start.y) > 0.05) state.started = true;
-    state.hitCool -= dt;
+    state.hitCool -= dt; state.hitCount -= dt; state.calm -= dt;
     if (impact > 1.2 && state.hitCool <= 0) { audio.hit(impact); state.hitCool = 0.06; if (impact > 2) vibrate(Math.min(30, 8 + impact * 3)); }
+    // batida que conta ponto: a mesma que faz som, sem contar quiques seguidos nem as batidas logo depois de um arremesso
+    if (impact > 1.2 && state.hitCount <= 0 && state.calm <= 0) { state.hits++; state.hitCount = 0.25; }
     audio.roll(Math.hypot(b.vx, b.vy));
   }
 
   function fall(o) {
     state.falls++; updateHud();
     state.mode = "falling"; audio.roll(0); audio.fall(); vibrate([30, 40, 60]);
-    state.anim = { t: 0, dur: 0.5, x0: state.ball.x, y0: state.ball.y, x1: o.x, y1: o.y };
+    state.anim = { t: 0, dur: 0.5, x0: state.ball.x, y0: state.ball.y, x1: o.x, y1: o.y, hole: o };
+  }
+  // modo Buraco maluco: a bolinha sai por outro buraco qualquer, arremessada com força para um lado qualquer
+  const SPIT_V = 7;
+  function spit(from) {
+    const L = state.L, r = L.ballR;
+    const others = L.holes.filter((h) => h !== from);
+    for (let k = others.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [others[k], others[j]] = [others[j], others[k]]; }
+    for (const h of others) {
+      for (let tries = 0; tries < 16; tries++) {
+        const a = Math.random() * Math.PI * 2, ux = Math.cos(a), uy = Math.sin(a);
+        const d = h.R * L.fall + r + 0.04, x = h.x + ux * d, y = h.y + uy * d;
+        if (x < r || y < r || x > L.cols - r || y > L.rows - r) continue;
+        if (wallsNear(L, x, y).some((i) => distToRect(x, y, L.rects[i]) < r + 0.01)) continue;
+        if (L.holes.some((o) => o !== h && Math.hypot(x - o.x, y - o.y) < o.R * L.fall + 0.05)) continue;
+        if (Math.hypot(x - L.goal.x, y - L.goal.y) < L.goal.R + 0.2) continue;
+        Object.assign(state.ball, { x, y, vx: ux * SPIT_V, vy: uy * SPIT_V });
+        state.mode = "play"; state.freeze = 0; state.anim = null; state.calm = 1;
+        audio.spit(); vibrate([15, 20, 40]);
+        return true;
+      }
+    }
+    return false;
   }
   function respawn() {
     const L = state.L;
+    const from = state.anim && state.anim.hole;
+    if (curMode() === "maluco" && from && L.holes.length > 1 && spit(from)) return;
     let p = L.start;
     if (L.restartAtCheckpoint && state.cp > 0) p = L.checkpoints[state.cp - 1];
     Object.assign(state.ball, { x: p.x, y: p.y, vx: 0, vy: 0 });
@@ -766,20 +814,50 @@
     state.mode = "won"; keepAwake(false);
     const k = curDi + "-" + curPi, prev = save.best[k];
     const t = Math.round(state.time * 10) / 10;
-    let rec = "";
-    if (!prev) { save.best[k] = { t, falls: state.falls }; }
-    else {
-      if (t < prev.t) { rec = "Novo recorde de tempo! (antes " + fmt(prev.t) + ")"; prev.t = t; }
-      else rec = "Recorde: " + fmt(prev.t);
-      if (state.falls < prev.falls) prev.falls = state.falls;
-    }
+    if (!prev) save.best[k] = { t, falls: state.falls };
+    else { if (t < prev.t) prev.t = t; if (state.falls < prev.falls) prev.falls = state.falls; }
+    // tabela de recordes (10 melhores por fase e por modo, só neste aparelho)
+    const p = score(state.L, t, state.hits, state.falls);
+    const sk = scoreKey(curDi, curPi), list = save.scores[sk] || (save.scores[sk] = []);
+    const entry = { p, t, hits: state.hits, falls: state.falls, name: (save.settings.name || "").trim() || "Jogador", d: Date.now() };
+    list.push(entry);
+    list.sort((a, b) => b.p - a.p || a.t - b.t || a.d - b.d);
+    list.length = Math.min(list.length, TOP);
+    const pos = list.indexOf(entry);
     save.unlocked[curDi] = Math.min(PHASES, Math.max(save.unlocked[curDi], curPi + 2));
     persist();
     $("wTime").textContent = fmt(t); $("wFalls").textContent = state.falls;
-    $("wRec").textContent = rec; $("wRec").hidden = !rec;
+    $("wHits").textContent = state.hits; $("wPts").textContent = p;
+    const rec = pos === 0 ? (list.length > 1 ? "Novo recorde da fase!" : "Primeiro recorde da fase!")
+      : pos > 0 ? pos + 1 + "º lugar nos recordes" : "Fora dos 10 melhores";
+    $("wRec").textContent = rec;
+    $("wRank").innerHTML = rankTable(list, pos);
     const last = curPi === PHASES - 1;
     $("wNext").textContent = last ? (curDi < DIFFS.length - 1 ? "Ir para o " + DIFFS[curDi + 1].name : "Voltar ao início") : "Próxima fase";
     overlay("ovWin", true);
+  }
+
+  function rankTable(list, mark) {
+    if (!list.length) return '<p class="empty">Nenhum recorde ainda.</p>';
+    return "<table><tr><th>#</th><th>Nome</th><th>Pts</th><th>Tempo</th><th>✦</th><th>●</th></tr>" +
+      list.map((e, i) => `<tr${i === mark ? ' class="me"' : ""}><td>${i + 1}</td><td>${esc(e.name)}</td><td>${e.p}</td><td>${fmt(e.t)}</td><td>${e.hits}</td><td>${e.falls}</td></tr>`).join("") +
+      "</table>";
+  }
+  // janela de recordes: escolhe a fase do nível aberto
+  let rankPi = 0;
+  function openRanks(pi) {
+    rankPi = pi;
+    $("rTitle").textContent = "Recordes · " + DIFFS[curDi].name;
+    $("rMode").textContent = MODES[curMode()] + " · neste aparelho";
+    const sel = $("rPhases"); sel.innerHTML = "";
+    for (let i = 0; i < PHASES; i++) {
+      const b = document.createElement("button");
+      b.textContent = i + 1; b.className = i === pi ? "on" : "";
+      b.onclick = () => openRanks(i);
+      sel.appendChild(b);
+    }
+    $("rTable").innerHTML = rankTable(save.scores[scoreKey(curDi, pi)] || [], -1);
+    overlay("ovRank", true);
   }
 
   // ---------- desenho ----------
@@ -1094,6 +1172,11 @@
   $("btnSettings").onclick = () => { syncSettingsUI(); overlay("ovSettings", true); };
   $("sClose").onclick = () => overlay("ovSettings", false);
   $("btnHelp").onclick = () => overlay("ovHelp", true);
+  $("phRank").onclick = () => openRanks(Math.min(rankPi, PHASES - 1));
+  $("rClose").onclick = () => overlay("ovRank", false);
+  $("sName").value = save.settings.name;
+  $("sName").addEventListener("input", (e) => { save.settings.name = e.target.value.slice(0, 16); persist(); });
+  $("sName").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
   $("hClose").onclick = () => overlay("ovHelp", false);
   // iPhone: o primeiro toque na tela do jogo também pode liberar o sensor
   $("game").addEventListener("click", () => { if (save.settings.control === "tilt" && !gyro.listening) enableGyro(true); });
@@ -1107,7 +1190,7 @@
 
   // para testes automáticos
   window.__lab = {
-    state, startPhase, input, save,
+    state, startPhase, input, save, score, spit,
     sim(sec) { // testes: roda a física sem esperar o relógio
       for (let t = 0; t < sec; t += 1 / 120) {
         readInput(1 / 120);
@@ -1115,7 +1198,7 @@
         else if (state.mode === "falling" || state.mode === "winning") { state.anim.t += 1 / 120; if (state.anim.t >= state.anim.dur) state.mode === "falling" ? respawn() : showWin(); }
         else break;
       }
-      return { mode: state.mode, time: state.time, falls: state.falls };
+      return { mode: state.mode, time: state.time, falls: state.falls, hits: state.hits };
     },
   };
 })();

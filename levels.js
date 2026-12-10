@@ -12,9 +12,9 @@
 
   const DIFFS = [
     { id: "facil", name: "Fácil", desc: "Labirintos pequenos e poucos buracos.",
-      cols: [4, 5], rows: [8, 10], holes: [2, 7], pathHoles: [0, 3], R: 0.26, lip: 1.5, braid: 0, guide: true, cpEvery: 4 },
+      cols: [4, 5], rows: [8, 10], holes: [3, 7], pathHoles: [2, 4], R: 0.26, lip: 1.5, braid: 0, guide: true, cpEvery: 4 },
     { id: "medio", name: "Médio", desc: "Mais buracos no caminho.",
-      cols: [5, 6], rows: [10, 12], holes: [6, 13], pathHoles: [3, 6], R: 0.28, lip: 2.5, braid: 0, guide: true, cpEvery: 6 },
+      cols: [5, 6], rows: [10, 12], holes: [6, 13], pathHoles: [4, 7], R: 0.28, lip: 2.5, braid: 0, guide: true, cpEvery: 6 },
     { id: "dificil", name: "Difícil", desc: "Labirintos maiores, cheios de buracos.",
       cols: [6, 7], rows: [12, 14], holes: [12, 20], pathHoles: [5, 9], R: 0.30, lip: 3.5, braid: 0.08, guide: false },
     { id: "mestre", name: "Mestre", desc: "Buracos grandes até nas curvas, que puxam a bolinha.",
@@ -194,37 +194,6 @@
     return false;
   }
 
-  // linha-guia: centro das casas do caminho, empurrado para longe dos buracos
-  function buildGuide(L, path, holes) {
-    const lo = 0.07 + BALL_R + 0.02, hi = 0.93 - BALL_R - 0.02;
-    const pts = path.map(([x, y], idx) => {
-      let px = x + 0.5, py = y + 0.5;
-      if (idx === path.length - 1) return [L.goal.x, L.goal.y];
-      for (let it = 0; it < 3; it++) for (const h of holes) {
-        const dx = px - h.x, dy = py - h.y, d = Math.hypot(dx, dy), want = h.R + 0.1;
-        if (d < want) {
-          const ux = d > 1e-6 ? dx / d : 1, uy = d > 1e-6 ? dy / d : 0;
-          px = h.x + ux * want; py = h.y + uy * want;
-          px = Math.min(x + hi, Math.max(x + lo, px)); py = Math.min(y + hi, Math.max(y + lo, py));
-        }
-      }
-      return [px, py];
-    });
-    return pts;
-  }
-  function guideOK(L, pts, holes) {
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
-      const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.03));
-      for (let k = 0; k <= n; k++) {
-        const px = ax + (bx - ax) * k / n, py = ay + (by - ay) * k / n;
-        if (i === pts.length - 2 && Math.hypot(px - L.goal.x, py - L.goal.y) < GOAL_R) continue;
-        if (!wallFree(L, px, py, 0.01) || !holeFree(holes, px, py)) return false;
-      }
-    }
-    return true;
-  }
-
   function generate(di, pi) {
     const D = DIFFS[di], t = pi / (PHASES - 1);
     for (let attempt = 0; attempt < 30; attempt++) {
@@ -274,7 +243,6 @@
       for (const o of holes) if (Math.hypot(h.x - o.x, h.y - o.y) < h.R + o.R + 0.1) return false;
       const next = holes.concat([h]);
       if (!reachable(L, wg, next)) return false;
-      if (D.guide && !guideOK(L, buildGuide(L, path, next), next)) return false;
       return true;
     };
     const tryAdd = (h) => { if (ok(h)) { holes.push(h); return true; } return false; };
@@ -316,7 +284,28 @@
       if (tryAdd(mk(R()))) placedPath++;
     }
 
-    // 2) o resto fora do caminho: primeiro nos becos sem saída (armadilhas), depois em qualquer lugar
+    // 2) o resto fora do caminho: primeiro logo depois das curvas onde o corredor continua reto
+    //    (quem passa embalado da curva cai), depois nos becos sem saída, depois em qualquer lugar
+    const over = [];
+    for (let i = 1; i < path.length - 1; i++) {
+      const [x, y] = path[i], [px, py] = path[i - 1], [nx, ny] = path[i + 1];
+      const dx = x - px, dy = y - py;
+      if (nx - x === dx && ny - y === dy) continue; // não é curva
+      const cx = x + dx, cy = y + dy, d = DIRS.findIndex((v) => v[0] === dx && v[1] === dy);
+      if (!inside(m, cx, cy) || onPath.has(cy * cols + cx) || wallBetween(m, x, y, d)) continue;
+      over.push((r) => {
+        const off = r * FALL + 0.05; // a borda de queda começa logo depois da entrada da casa
+        if (dx > 0) return { x: cx + off, y: cy + 0.5, R: r };
+        if (dx < 0) return { x: cx + 1 - off, y: cy + 0.5, R: r };
+        if (dy > 0) return { x: cx + 0.5, y: cy + off, R: r };
+        return { x: cx + 0.5, y: cy + 1 - off, R: r };
+      });
+    }
+    shuffle(over, rand);
+    for (const mk of over) {
+      if (holes.length >= total) break;
+      tryAdd(mk(R()));
+    }
     const dead = [], other = [];
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
       if (onPath.has(y * cols + x)) continue;
@@ -341,8 +330,8 @@
 
     L.holes = holes;
     // Sem linha-guia e sem números na tela: só caminhos e buracos.
-    // (O teste da linha-guia continua no gerador acima para as fases saírem iguais às de antes.)
     L.pathLen = path.length;
+    L.path = path;
     return L;
   }
 
