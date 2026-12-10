@@ -1189,6 +1189,7 @@
   $("gFocus").onclick = () => setFocus(true);
   $("gUnfocus").onclick = (e) => { e.stopPropagation(); setFocus(false); };
   $("gFocusCalib").onclick = () => $("gCalib").onclick(); // mesmo "Nivelar" da barra, em ícone
+  $("gFocusRestart").onclick = (e) => { e.stopPropagation(); $("gRestart").onclick(); }; // mesmo "Recomeçar" da barra
   // saiu da tela cheia pelo navegador (Esc, gesto): sai do modo também
   const onFs = () => { if (!(document.fullscreenElement || document.webkitFullscreenElement) && $("game").classList.contains("focus")) setFocus(false); };
   document.addEventListener("fullscreenchange", onFs); document.addEventListener("webkitfullscreenchange", onFs);

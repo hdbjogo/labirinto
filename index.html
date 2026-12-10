@@ -89,15 +89,16 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .bar { display: flex; gap: 8px; justify-content: center; }
 .bar .btn { flex: 1; max-width: 170px; min-height: 44px; padding: 0 10px; font-size: 15px; }
 /* modo só tabuleiro: esconde tudo menos o tabuleiro e o botão de sair */
-#gUnfocus, #gFocusCalib { display: none; }
+#gUnfocus, #gFocusCalib, #gFocusRestart { display: none; }
 #game.focus { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); gap: 0; }
 #game.focus .hud, #game.focus .bar, #game.focus #hint { display: none; }
-#game.focus #gUnfocus, #game.focus #gFocusCalib {
+#game.focus #gUnfocus, #game.focus #gFocusCalib, #game.focus #gFocusRestart {
   display: grid; place-items: center; position: fixed; z-index: 5;
   top: calc(env(safe-area-inset-top) + 8px); right: calc(env(safe-area-inset-right) + 8px);
   width: 36px; height: 36px; border-radius: 50%; background: rgba(0,0,0,.35); color: rgba(255,255,255,.8); font-size: 16px;
 }
-#game.focus #gFocusCalib { top: auto; bottom: calc(env(safe-area-inset-bottom) + 8px); right: auto; left: calc(env(safe-area-inset-left) + 8px); }
+#game.focus #gFocusCalib, #game.focus #gFocusRestart { top: auto; bottom: calc(env(safe-area-inset-bottom) + 8px); right: auto; left: calc(env(safe-area-inset-left) + 8px); }
+#game.focus #gFocusRestart { bottom: calc(env(safe-area-inset-bottom) + 52px); font-size: 18px; }
 #hint { text-align: center; color: var(--muted); font-size: 13px; min-height: 17px; }
 
 /* janelas */
@@ -213,6 +214,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
     <button class="btn" id="gRestart">↺ Recomeçar</button>
   </div>
   <button id="gUnfocus" aria-label="Sair da tela cheia">✕</button>
+  <button id="gFocusRestart" aria-label="Recomeçar a fase">↺</button>
   <button id="gFocusCalib" aria-label="Nivelar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 0.8V6M5.6 3.6 8 6l2.4-2.4M8 15.2V10M5.6 12.4 8 10l2.4 2.4M0.8 8H6M3.6 5.6 6 8l-2.4 2.4M15.2 8H10M12.4 5.6 10 8l2.4 2.4"/></svg></button>
 </section>
 
