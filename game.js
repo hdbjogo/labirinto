@@ -18,14 +18,14 @@
   let MX = MARGIN, MY = MARGIN; // moldura real dos lados e de cima/baixo
 
   // ---------- pontuação ----------
-  // 1000 pontos chegando no "tempo de referência" da fase (0,5 s por casa do caminho), até 2000 se for bem mais rápido;
-  // cada batida na parede tira 10 e cada queda tira 100. Nunca fica negativo.
-  const PAR_CELL = 0.5, HIT_PTS = 10, FALL_PTS = 100, TOP = 10;
+  // 1000 pontos chegando no "tempo de referência" da fase (0,5 s por casa do caminho), até 2000 se for bem mais rápido.
+  // Penalidades entram como tempo extra: cada batida na parede soma 10% do tempo de referência e cada queda, 30%.
+  const PAR_CELL = 0.5, HIT_PAR = 0.1, FALL_PAR = 0.3, TOP = 10;
   const MODES = { classico: "Clássico", maluco: "Buraco maluco" };
   function score(L, t, hits, falls) {
     const par = L.pathLen * PAR_CELL;
-    const base = Math.round(1000 * Math.min(2, par / Math.max(t, 0.1)));
-    return Math.max(0, base - hits * HIT_PTS - falls * FALL_PTS);
+    const tt = t + par * (hits * HIT_PAR + falls * FALL_PAR);
+    return Math.round(1000 * Math.min(2, par / Math.max(tt, 0.1)));
   }
   const curMode = () => (MODES[save.settings.mode] ? save.settings.mode : "classico");
   const scoreKey = (di, pi, mode) => (mode || curMode()) + ":" + di + "-" + pi;
@@ -44,6 +44,7 @@
       s.best = {}; s.scores = {}; s.levels = 3;
     }
     s.best = s.best || {};
+    if (s.scoreV !== 2) { s.scores = {}; s.scoreV = 2; } // conta de pontos mudou: recordes de pontos antigos não valem
     s.scores = s.scores || {}; // "modo:nível-fase" -> 10 melhores { p, t, hits, falls, name, d }
     s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1", fps: "60", theme: "classico", ball: "tema", mode: "classico", name: "" }, s.settings || {});
     return s;
