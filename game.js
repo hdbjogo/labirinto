@@ -710,7 +710,20 @@
     } catch (e) { /* sem vídeo: fica só o Wake Lock */ }
   }
 
+  // trava em retrato onde o navegador deixa (Android, app instalado ou tela cheia). O iPhone não tem essa trava
+  // para sites: se o celular girar no meio do jogo, avisa uma vez para travar a rotação na Central de Controle.
+  function lockPortrait() {
+    try { const o = screen.orientation; if (o && o.lock) o.lock("portrait").catch(() => {}); } catch (e) { /* sem trava */ }
+  }
+  let rotTip = false;
+  function checkRotation() {
+    if (rotTip || !isTouch || $("game").hidden) return;
+    const land = window.innerWidth > window.innerHeight && Math.min(screen.width, screen.height) < 600;
+    if (land) { rotTip = true; toast("A tela girou? No iPhone, trave a rotação na Central de Controle (ícone do cadeado)"); }
+  }
+
   function startPhase(di, pi) {
+    lockPortrait();
     audio.unlock();
     if (save.settings.control === "tilt") enableGyro(true);
     curDi = di; curPi = pi;
@@ -916,7 +929,7 @@
   }
   addEventListener("resize", () => { if (!$("game").hidden) layout(); });
   // muda a orientação: o sensor muda de eixo, então nivela de novo
-  addEventListener("orientationchange", () => setTimeout(() => { calibrate(); if (!$("game").hidden) layout(); }, 300));
+  addEventListener("orientationchange", () => setTimeout(() => { calibrate(); if (!$("game").hidden) layout(); checkRotation(); }, 300));
 
   function unitTransform(c) { const k = scale * dpr; c.setTransform(k, 0, 0, k, MX * k, MY * k); }
 
@@ -1184,6 +1197,7 @@
       if (!on && fsEl) { const ex = d.exitFullscreen || d.webkitExitFullscreen; if (ex) { const r = ex.call(d); if (r && r.catch) r.catch(() => {}); } }
     } catch (e) { /* sem tela cheia: fica só o modo do jogo */ }
     requestAnimationFrame(() => { if (!$("game").hidden) layout(); });
+    if (on) setTimeout(lockPortrait, 300); // no Android a trava costuma exigir tela cheia
     keepAwake();
   }
   $("gFocus").onclick = () => setFocus(true);
