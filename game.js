@@ -46,7 +46,7 @@
     s.best = s.best || {};
     if (s.scoreV !== 2) { s.scores = {}; s.scoreV = 2; } // conta de pontos mudou: recordes de pontos antigos não valem
     s.scores = s.scores || {}; // "modo:nível-fase" -> 10 melhores { p, t, hits, falls, name, d }
-    s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1", fps: "60", theme: "classico", ball: "tema", mode: "classico", name: "" }, s.settings || {});
+    s.settings = Object.assign({ control: isTouch ? "tilt" : "drag", sens: "1", sound: "1", vibe: "1", fps: "60", theme: "classico", ball: "tema", mode: "classico", name: "", awake: "1" }, s.settings || {});
     return s;
   })();
 
@@ -395,6 +395,7 @@
       const b = e.target.closest("button"); if (!b) return;
       save.settings[seg.dataset.key] = b.dataset.v; persist(); syncSettingsUI();
       if (seg.dataset.key === "mode") renderMenu();
+      if (seg.dataset.key === "awake") keepAwake();
       if (seg.dataset.key === "control" && b.dataset.v === "tilt") enableGyro(true);
       updateHint();
     });
@@ -672,12 +673,37 @@
     mode: "idle", L: null, ball: { x: 0, y: 0, vx: 0, vy: 0 }, time: 0, started: false, falls: 0,
     cp: 0, anim: null, freeze: 0, hitCool: 0, hits: 0, hitCount: 0, calm: 0,
   };
-  let wakeLock = null;
-  function keepAwake(on) {
+  // tela acesa: Wake Lock do navegador e, junto, um vídeo mudo de 2 s em loop (truque para iPhone/app da tela
+  // de início, onde o Wake Lock pode não funcionar). Liga jogando e sempre que estiver no modo tela cheia.
+  let wakeLock = null, wakeVideo = null;
+  function wantAwake() {
+    if (save.settings.awake !== "1" || $("game").hidden || document.hidden) return false;
+    return state.mode === "play" || $("game").classList.contains("focus");
+  }
+  function keepAwake() {
+    const on = wantAwake();
     try {
-      if (on && "wakeLock" in navigator && !wakeLock) navigator.wakeLock.request("screen").then((w) => { wakeLock = w; w.addEventListener("release", () => { wakeLock = null; }); }).catch(() => {});
-      if (!on && wakeLock) { wakeLock.release(); wakeLock = null; }
-    } catch (e) { /* ignora */ }
+      if (on && "wakeLock" in navigator && !wakeLock) {
+        wakeLock = { pending: true };
+        navigator.wakeLock.request("screen").then((w) => {
+          wakeLock = w; w.addEventListener("release", () => { if (wakeLock === w) wakeLock = null; });
+          if (!wantAwake()) { w.release(); wakeLock = null; }
+        }).catch(() => { wakeLock = null; });
+      }
+      if (!on && wakeLock && wakeLock.release) { wakeLock.release(); wakeLock = null; }
+    } catch (e) { wakeLock = null; }
+    try {
+      if (on) {
+        if (!wakeVideo) {
+          wakeVideo = document.createElement("video");
+          wakeVideo.src = "acordado.mp4"; wakeVideo.loop = true; wakeVideo.muted = true;
+          wakeVideo.setAttribute("playsinline", ""); wakeVideo.setAttribute("muted", "");
+          wakeVideo.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0";
+          document.body.appendChild(wakeVideo);
+        }
+        if (wakeVideo.paused) { const p = wakeVideo.play(); if (p && p.catch) p.catch(() => {}); }
+      } else if (wakeVideo && !wakeVideo.paused) wakeVideo.pause();
+    } catch (e) { /* sem vídeo: fica só o Wake Lock */ }
   }
 
   function startPhase(di, pi) {
@@ -691,7 +717,7 @@
     layout();
     resetPhase();
     updateHint();
-    keepAwake(true);
+    keepAwake();
   }
   function resetPhase() {
     const L = state.L;
@@ -702,14 +728,15 @@
     calibrate();
     updateHud();
     overlay("ovWin", false); overlay("ovPause", false);
+    keepAwake();
   }
   function updateHud() { $("gFalls").textContent = "● " + state.falls; $("gHits").textContent = "✦ " + state.hits; $("gTime").textContent = fmt(state.time); }
   function pause() {
     if (state.mode !== "play") return;
-    state.mode = "paused"; audio.roll(0); overlay("ovPause", true);
+    state.mode = "paused"; audio.roll(0); overlay("ovPause", true); keepAwake();
   }
-  function resume() { overlay("ovPause", false); if (state.mode === "paused") { state.mode = "play"; state.freeze = 0.25; calibrate(); } }
-  function exitToPhases() { state.mode = "idle"; audio.roll(0); keepAwake(false); overlay("ovPause", false); overlay("ovWin", false); openPhases(curDi); }
+  function resume() { overlay("ovPause", false); if (state.mode === "paused") { state.mode = "play"; state.freeze = 0.25; calibrate(); } keepAwake(); }
+  function exitToPhases() { state.mode = "idle"; audio.roll(0); setFocus(false); keepAwake(); overlay("ovPause", false); overlay("ovWin", false); openPhases(curDi); }
 
   // ---------- física ----------
   function step(dt) {
@@ -812,7 +839,7 @@
     state.anim = { t: 0, dur: 0.55, x0: state.ball.x, y0: state.ball.y, x1: state.L.goal.x, y1: state.L.goal.y };
   }
   function showWin() {
-    state.mode = "won"; keepAwake(false);
+    state.mode = "won"; keepAwake();
     const k = curDi + "-" + curPi, prev = save.best[k];
     const t = Math.round(state.time * 10) / 10;
     if (!prev) save.best[k] = { t, falls: state.falls };
@@ -1134,7 +1161,7 @@
   }
   requestAnimationFrame(frame);
 
-  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); else if (state.mode === "play") keepAwake(true); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); keepAwake(); });
 
   // ---------- botões ----------
   $("phBack").onclick = () => { renderMenu(); show("menu"); };
@@ -1149,6 +1176,7 @@
       if (!on && fsEl) { const ex = d.exitFullscreen || d.webkitExitFullscreen; if (ex) { const r = ex.call(d); if (r && r.catch) r.catch(() => {}); } }
     } catch (e) { /* sem tela cheia: fica só o modo do jogo */ }
     requestAnimationFrame(() => { if (!$("game").hidden) layout(); });
+    keepAwake();
   }
   $("gFocus").onclick = () => setFocus(true);
   $("gUnfocus").onclick = (e) => { e.stopPropagation(); setFocus(false); };
@@ -1162,7 +1190,7 @@
   $("pRestart").onclick = resetPhase;
   $("pExit").onclick = exitToPhases;
   $("pSettings").onclick = () => { syncSettingsUI(); overlay("ovSettings", true); };
-  $("wAgain").onclick = () => { keepAwake(true); resetPhase(); };
+  $("wAgain").onclick = () => { resetPhase(); };
   $("wList").onclick = exitToPhases;
   $("wNext").onclick = () => {
     overlay("ovWin", false);
