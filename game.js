@@ -28,7 +28,7 @@
     return Math.round(1000 * Math.min(2, par / Math.max(tt, 0.1)));
   }
   // estrelas pela pontuação: 3 no tempo de referência ou melhor, 2 indo bem, 1 deixando a desejar, 0 muito ruim
-  const STAR_PTS = [500, 750, 1000];
+  const STAR_PTS = [300, 550, 800];
   const stars = (p) => STAR_PTS.filter((x) => p >= x).length;
   const starStr = (n) => "★".repeat(n) + "☆".repeat(3 - n);
   const curMode = () => (MODES[save.settings.mode] ? save.settings.mode : "classico");

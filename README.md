@@ -14,7 +14,7 @@ O jogo do tabuleiro de madeira com labirinto: incline e leve a bolinha de metal 
 - **Modos de jogo** (escolha no menu):
   - **Clássico:** caiu, volta ao começo.
   - **🌀 Buraco maluco:** caiu, a bolinha sai arremessada por outro buraco qualquer, para um lado qualquer.
-- **Pontos e recordes:** 1000 pontos chegando no tempo de referência da fase (0,5 s por casa do caminho), até 2000 se for mais rápido; as penalidades entram como tempo extra: cada batida na parede ✦ soma 10% do tempo de referência e cada queda ●, 30%. Os 10 melhores de cada fase, por modo, ficam salvos no aparelho (🏆 na tela de fases). O nome vai nos Ajustes. Estrelas por fase: ★★★ a partir de 1000 pontos, ★★ a partir de 750, ★ a partir de 500.
+- **Pontos e recordes:** 1000 pontos chegando no tempo de referência da fase (0,5 s por casa do caminho), até 2000 se for mais rápido; as penalidades entram como tempo extra: cada batida na parede ✦ soma 10% do tempo de referência e cada queda ●, 30%. Os 10 melhores de cada fase, por modo, ficam salvos no aparelho (🏆 na tela de fases). O nome vai nos Ajustes. Estrelas por fase: ★★★ a partir de 800 pontos, ★★ a partir de 550, ★ a partir de 300.
 - **Controles:**
   - **Celular:** inclinação pelo sensor (giroscópio/acelerômetro, evento `deviceorientation`). No iPhone, o Safari pede permissão no primeiro toque. **Nivelar** usa o jeito que você está segurando como "reto".
   - **Dedo:** arrastar, como se fosse um joystick (opção nos Ajustes).
