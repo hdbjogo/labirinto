@@ -27,6 +27,10 @@
     const tt = t + par * (hits * HIT_PAR + falls * FALL_PAR);
     return Math.round(1000 * Math.min(2, par / Math.max(tt, 0.1)));
   }
+  // estrelas pela pontuação: 3 no tempo de referência ou melhor, 2 indo bem, 1 deixando a desejar, 0 muito ruim
+  const STAR_PTS = [500, 750, 1000];
+  const stars = (p) => STAR_PTS.filter((x) => p >= x).length;
+  const starStr = (n) => "★".repeat(n) + "☆".repeat(3 - n);
   const curMode = () => (MODES[save.settings.mode] ? save.settings.mode : "classico");
   const scoreKey = (di, pi, mode) => (mode || curMode()) + ":" + di + "-" + pi;
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -314,12 +318,12 @@
   function renderMenu() {
     const box = $("diffs"); box.innerHTML = "";
     DIFFS.forEach((D, di) => {
-      const done = Array.from({ length: PHASES }, (_, pi) => save.best[di + "-" + pi]).filter(Boolean).length;
+      const st = Array.from({ length: PHASES }, (_, pi) => { const t = (save.scores[scoreKey(di, pi)] || [])[0]; return t ? stars(t.p) : 0; }).reduce((a, b) => a + b, 0);
       const b = document.createElement("button");
       b.className = "diff";
       b.innerHTML = `<span class="dot" style="background:${DIFF_COLORS[di]}"></span>
         <span class="txt"><b>${D.name}</b><small>${D.desc}</small></span>
-        <span class="prog">${done}/${PHASES}</span>`;
+        <span class="prog">★ ${st}/${PHASES * 3}</span>`;
       b.onclick = () => { audio.unlock(); openPhases(di); };
       box.appendChild(b);
     });
@@ -336,7 +340,7 @@
       const top = (save.scores[scoreKey(di, pi)] || [])[0];
       const b = document.createElement("button");
       b.className = "ph" + (best ? " done" : "") + (locked ? " locked" : "");
-      b.innerHTML = `<b>${locked ? "🔒" : pi + 1}</b><small>${top ? top.p + " pts" : best ? fmt(best.t) : locked ? "" : "nova"}</small>`;
+      b.innerHTML = `<b>${locked ? "🔒" : pi + 1}</b>${top ? `<span class="st">${starStr(stars(top.p))}</span>` : ""}<small>${top ? top.p + " pts" : best ? fmt(best.t) : locked ? "" : "nova"}</small>`;
       b.onclick = () => {
         if (locked) { toast("Termine a fase " + pi + " para liberar esta"); return; }
         startPhase(di, pi);
@@ -856,6 +860,10 @@
     persist();
     $("wTime").textContent = fmt(t); $("wFalls").textContent = state.falls;
     $("wHits").textContent = state.hits; $("wPts").textContent = p;
+    const ns = stars(p);
+    $("wStars").innerHTML = [0, 1, 2].map((i) => `<span class="${i < ns ? "on" : ""}" style="animation-delay:${0.15 + i * 0.18}s">★</span>`).join("");
+    $("wStars").setAttribute("aria-label", ns + " de 3 estrelas");
+    $("wTitle").textContent = ["Precisa melhorar", "Deixou a desejar", "Muito bem!", "Perfeito!"][ns];
     const rec = pos === 0 ? (list.length > 1 ? "Novo recorde da fase!" : "Primeiro recorde da fase!")
       : pos > 0 ? pos + 1 + "º lugar nos recordes" : "Fora dos 10 melhores";
     $("wRec").textContent = rec;

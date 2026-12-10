@@ -139,6 +139,11 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
   font-size: 12px; min-height: 1.4em; pointer-events: none; opacity: 0; transform: translateY(-4px); transition: opacity .25s, transform .25s;
 }
 .balltip.show { opacity: 1; transform: none; }
+.stars { display: flex; justify-content: center; gap: 6px; font-size: 44px; line-height: 1; margin-top: -4px; }
+.stars span { color: rgba(255, 235, 210, .16); }
+.stars span.on { color: var(--accent); text-shadow: 0 0 14px rgba(255, 201, 74, .55); animation: pop .45s cubic-bezier(.3, 1.6, .5, 1) both; }
+@keyframes pop { from { transform: scale(.2); opacity: 0; } to { transform: none; opacity: 1; } }
+.ph .st { color: var(--accent); font-size: 13px; letter-spacing: 1px; line-height: 1; }
 .rank table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .rank th { color: var(--muted); font-weight: 600; text-align: left; padding: 4px 3px; border-bottom: 1px solid var(--line); }
 .rank td { padding: 5px 3px; border-bottom: 1px solid var(--line); color: var(--ink-soft); }
@@ -213,7 +218,8 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 
 <div class="overlay" id="ovWin" hidden>
   <div class="sheet">
-    <h3>Fase concluída!</h3>
+    <div class="stars" id="wStars" role="img"></div>
+    <h3 id="wTitle">Fase concluída!</h3>
     <div class="stats">
       <div><small>Tempo</small><b id="wTime"></b></div>
       <div><small>Pontos</small><b id="wPts"></b></div>
@@ -289,6 +295,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
       <li>Perto da borda, os buracos <b>puxam</b> a bolinha. Passe com calma.</li>
       <li>Se cair num buraco, a bolinha <b>volta ao começo</b>.</li>
       <li><b>Pontos:</b> chegar rápido dá mais pontos. Cada <b>batida na parede ✦</b> conta como 10% do tempo da fase a mais, e cada <b>queda ●</b>, 30%. Os 10 melhores de cada fase ficam no 🏆 da tela de fases.</li>
+      <li><b>Estrelas:</b> ★★★ a partir de 1000 pontos (chegar no tempo da fase sem errar), ★★ a partir de 750, ★ a partir de 500.</li>
       <li><b>🌀 Buraco maluco:</b> quem cai num buraco sai <b>arremessado por outro buraco qualquer</b>, para um lado qualquer. Os recordes desse modo são separados.</li>
       <li>Toque em <b>Nivelar</b> para usar como "reto" o jeito que você está segurando o celular.</li>
       <li>Se o controle por inclinação não funcionar, troque para <b>Arrastar o dedo</b> nos Ajustes: aí o tabuleiro inclina para o lado em que você arrasta.</li>
